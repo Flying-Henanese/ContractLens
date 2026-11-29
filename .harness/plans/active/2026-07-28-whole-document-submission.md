@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-07-28
-updated: 2026-11-24
+updated: 2026-11-29
 scope:
   - ingestion
   - client
@@ -18,7 +18,7 @@ blocked_by: []
 状态：active  
 负责人：Codex  
 创建日期：2026-07-28  
-最后更新：2026-11-24 +08:00
+最后更新：2026-11-29 +08:00
 
 ## 目标与用户价值
 
@@ -28,8 +28,11 @@ blocked_by: []
 
 ## 当前事实与约束
 
-- 现有 `iter_pdf_pages()` 逐页生成 PDF，`service.py` 按 `Settings.concurrency` 分批调用
-  `parse_pdf_page()`；`PaddleXClient` 要求每个响应只含一页。
+- 默认 `/api/v1/documents/parse` 和 CLI 仍使用 `iter_pdf_pages()` 逐页生成 PDF，`service.py`
+  按 `Settings.concurrency` 分批调用 `parse_pdf_page()`；试验性入口 `/api/v1/documents/parse-whole`
+  和 `/api/v1/documents/parse-split` 已通过 `ingestion/pdf.py::read_pdf_parts()`、
+  `service.py::parse_pdf_whole()` / `parse_pdf_split()` 以及支持多页响应并校验返回页数的
+  `PaddleXClient.parse_pdf_pages()` 实现。
 - 2026-07-28 对 `http://192.168.0.67:8880` 的预热实测：同一份 10 页、3.95 MB PDF 一次提交
   用时 28.627 秒并返回 10 页；10 次串行单页请求用时 46.814 秒并返回 10 页。
 - 用户明确决定以完整 PDF 一次提交为当前处理流程。远端页数上限属于部署能力，客户端将验证
@@ -68,6 +71,8 @@ blocked_by: []
 - 2026-11-24 — 新增整份提交 `/parse-whole` 和四段并发 `/parse-split` 用于现场对照。
   原 `/parse`、CLI 和烟测脚本继续逐页提交，默认入口迁移以实测决定。见
   [多页入口实施记录](../archive/2026-11-24-multipage-endpoints.md)。
+- 2026-11-29 — 同步当前事实描述，明确 `PaddleXClient.parse_pdf_pages()` 与 `/parse-whole`、
+  `/parse-split` 的已实现状态。
 
 ## 意外发现
 

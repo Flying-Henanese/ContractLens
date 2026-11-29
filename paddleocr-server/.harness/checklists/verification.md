@@ -21,12 +21,15 @@ git diff --check
 
 ## Compose 检查
 
-以下命令假定当前目录为 `paddleocr-server/`：
+以下命令假定当前目录为 `paddleocr-server/`。若根目录已从 `.env.ascend.template`
+复制生成 `.env.ascend`，其中默认设置了 `CONTRACTLENS_PIPELINE_MODE=colocated`，且
+`scripts/docker.sh` 会自动读取该配置；因此验证单 Pipeline 时需显式传入
+`CONTRACTLENS_PIPELINE_MODE=single` 覆盖文件默认值：
 
 ```bash
 cd ..
 bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
+CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=single bash scripts/docker.sh config
 CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=replicas \
   CONTRACTLENS_PIPELINE_WORKERS=2 bash scripts/docker.sh config
 CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=replicas \

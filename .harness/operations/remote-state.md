@@ -2,6 +2,26 @@
 
 本文件记录会过期的远端运行观测，不是客户端配置或永久产品规格。每次依赖这些信息前必须重新运行健康检查并核对实际响应。
 
+## 2026-11-27 T4 CUDA `.env` 部署验证
+
+在 `/home/mineru_dev/projects/ContractLens` 停止并移除旧实验分支 `8f72fa0` 的七个容器，再切到
+`codex/ascend-pipeline-replicas` 的 `cc28932`。根 `.env` 持久设置
+`CONTRACTLENS_PLATFORM=cuda`，保留原有设备和端口配置。新栈使用已有镜像启动，PaddleX 使用 GPU 0，
+vLLM 使用 GPU 1–4、DP=4。旧 `tmp/pdfs/` 文件保留。
+
+未附加平台环境变量运行 `bash scripts/docker.sh config` 和 `up` 后，三个预期容器均健康，
+无旧副本残留。用同一配置预演 `down --remove-orphans`，确认停机范围覆盖三个容器，服务持续运行。
+
+`192.168.0.67` 的网关 `8888/openapi.json`、PaddleX `8880/health`、vLLM `8118/v1/models`
+均返回 HTTP 200。使用生成的一页 PDF，分别通过网关和 PaddleX CLI 实际解析。两份结果均为一页，
+识别出预期标题并通过 `validate_result.py`。结果位于本地 `output/smoke/` 的
+`t4-cuda-cc28932-gateway.json` 和 `t4-cuda-cc28932-paddlex-cli.json`。
+
+> 注：上述从 `.env` 读取 `CONTRACTLENS_PLATFORM` 及 `down --remove-orphans` 的行为属于
+> `codex/ascend-pipeline-replicas`（`cc28932`）；当前分支 `codex/ascend-npu-colocated` 的
+> `scripts/docker.sh` 仅从 Shell 环境变量读取 `CONTRACTLENS_PLATFORM`（默认 `cuda`），且 `down`
+> 不带 `--remove-orphans`（只对 Ascend 拓扑变量读取 `.env.ascend`）。
+
 ## 其他分支的历史观测（2026-11-13，T4 CUDA 副本实验）
 
 T4 实验分支 `codex/t4-pipeline-replicas-benchmark` 记录了提交 `296f5f1` 上网关、

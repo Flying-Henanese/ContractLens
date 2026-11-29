@@ -20,8 +20,12 @@ The default root Compose topology runs three services:
 api -> paddleocr-vl-api -> paddleocr-vlm-server
 ```
 
-Ascend replica mode runs Nginx as `paddleocr-vl-api` and adds two or four
-Pipeline workers. The root lifecycle helper manages the selected topology.
+Ascend `replicas` mode runs Nginx as `paddleocr-vl-api` and adds two or four
+Pipeline workers sharing one NPU; Ascend `colocated` mode (the default in
+`../.env.ascend.template`) runs four Pipeline workers paired 1:1 with four vLLM
+DP ranks across four NPUs. For Ascend, `scripts/docker.sh` reads topology settings
+from `../.env.ascend` (when not overridden by non-empty shell env vars) and manages
+the selected topology.
 
 The local `compose*.yaml` files and `start_vl.sh` remain imported inference-only
 references. They may help inspect the original hardware configuration, but must not
@@ -46,10 +50,16 @@ vLLM service. Further proxy, Ray Serve, or VLM addressing changes require explic
 user direction.
 
 - Keep Pipeline and VLM physical assignments separate in the default and replica
-  topologies. The opt-in Ascend `colocated` mode pairs a Pipeline worker and a vLLM
+  topologies. The Ascend `colocated` mode pairs a Pipeline worker and a vLLM
   DP rank per physical NPU and retains a single vLLM API Server.
 - The number of `VLM_GPU_IDS` or `VLM_NPU_IDS` must equal
-  `VLM_DATA_PARALLEL_SIZE`; the VLM entrypoint checks this at startup.
+  `VLM_DATA_PARALLEL_SIZE`. CUDA checks this at container startup in
+  `docker/vlm-entrypoint.sh`. Root Ascend starts `vllm serve` directly from
+  `../compose.ascend.yaml` without a container entrypoint check: verify `VLM_NPU_IDS`
+  and `VLM_DATA_PARALLEL_SIZE` before launch in `single`/`replicas` mode; in
+  `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID lists and exports
+  `VLM_DATA_PARALLEL_SIZE=4`, `VLM_DATA_PARALLEL_BACKEND=mp`, and ascending
+  `VLM_NPU_IDS`.
 - Do not change model versions, image tags, inference dependencies, NCCL settings,
   Ascend driver mounts, `privileged`, shared memory, or model caches without explicit
   user direction and target-hardware evidence.
@@ -62,14 +72,21 @@ user direction.
 ## Key files
 
 - `../compose.yaml`, `../compose.ascend.yaml`: supported CUDA/Ascend production
-  orchestration.
+  orchestration (`../compose.ascend.yaml` passes `vllm serve` CLI flags directly).
+- `../compose.replicas.ascend.yaml`, `../compose.replicas4.ascend.yaml`,
+  `../compose.colocated.ascend.yaml`: Ascend multi-worker and 4-NPU colocated
+  Compose overlays.
 - `../.env.template`, `../.env.ascend.template`: supported deployment templates.
-- `docker/vlm-entrypoint.sh`, `docker/vlm-entrypoint-ascend.sh`: CUDA/Ascend VLM
-  startup validation and runtime configuration generation.
+- `docker/vlm-entrypoint.sh`: CUDA VLM startup validation and temporary config
+  generation from `vllm_config.yaml` (`docker/vlm-entrypoint-ascend.sh` is retained
+  only for the historical inference-only `compose.ascend.yaml`).
+- `docker/pipeline-replicas-entrypoint-ascend.sh`, `nginx/replicas.conf.template`:
+  Ascend worker startup and Nginx proxy template used by replica/colocated overlays.
 - `PaddleOCR-VL-1.6.yaml`: Pipeline configuration. Its Compose VLM URL must remain
   `http://paddleocr-vlm-server:8118/v1`.
-- `vllm_config.yaml`: vLLM template; entrypoints generate a temporary copy rather
-  than modifying this file.
+- `vllm_config.yaml`: CUDA vLLM template (and historical inference-only Ascend
+  template); `docker/vlm-entrypoint.sh` generates a temporary copy rather than
+  modifying this file.
 - `.harness/context/`: inference-internal configuration explanations. Root
   architecture and operations documents take precedence for deployment facts.
 
@@ -83,7 +100,8 @@ For an Ascend-related change, first validate the root topology:
 
 ```bash
 CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
-bash -n paddleocr-server/docker/vlm-entrypoint-ascend.sh
+bash -n scripts/docker.sh
+bash -n paddleocr-server/docker/pipeline-replicas-entrypoint-ascend.sh
 git diff --check
 ```
 

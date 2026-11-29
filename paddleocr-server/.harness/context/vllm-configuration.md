@@ -20,7 +20,9 @@ Pipeline 只配置一个 vLLM API 地址。vLLM 在该入口后调度多个 DP r
 额外的反向代理或手工维护多个服务地址。
 
 运行时的 `data-parallel-size` 由 `VLM_DATA_PARALLEL_SIZE` 提供，根 Compose 默认
-CUDA 为 `2`，Ascend 为 `3`。设备列表数量必须与模型实例数一致。
+CUDA 为 `2`，Ascend `single`/`replicas` 为 `3`；Ascend `colocated` 模式（`../.env.ascend.template`
+默认开启）会由 `scripts/docker.sh` 强制导出 `VLM_DATA_PARALLEL_SIZE=4`、
+`VLM_DATA_PARALLEL_BACKEND=mp` 与按数值升序排列的 `VLM_NPU_IDS`。设备列表数量必须与模型实例数一致。
 
 ## 显存与调度
 

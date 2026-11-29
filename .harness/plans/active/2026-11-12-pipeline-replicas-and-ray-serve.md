@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-11-12
-updated: 2026-11-24
+updated: 2026-11-29
 scope:
   - paddleocr-server
   - compose-runtime
@@ -17,8 +17,9 @@ blocked_by: []
 ## 目标与用户价值
 
 原计划实施日期为 2026-11-13（Asia/Shanghai）。此计划主要描述 T4 CUDA 实验。
-当前 Ascend 分支的 2/4 worker Overlay 已独立完成静态适配，见
-[Ascend 实施记录](../archive/2026-11-13-ascend-pipeline-replicas.md)。
+当前 Ascend 分支的 2/4 worker Overlay 及四卡共卡 `colocated` Overlay 均已独立完成静态适配
+（待 NPU 实机验证），见 [Ascend 实施记录](../archive/2026-11-13-ascend-pipeline-replicas.md)
+与 [Ascend 共卡实施记录](../archive/2026-11-24-ascend-npu-colocated.md)。
 
 第一阶段明确采用 Nginx 分发单页请求，让两个独立 PaddleX Pipeline 容器共享一个 vLLM 服务入口（后端 DP=4），验证跨页并行能否提高成功页吞吐。Nginx 部署先作为可独立交付的方案；只有收益可重复、结果与稳定性达标，且确认需要副本托管、动态扩缩容或多节点管理时，才进入第二阶段评估 Ray Serve。阶段一达标不意味着必须替换 Nginx。
 
@@ -26,7 +27,7 @@ blocked_by: []
 
 ## 当前事实与约束
 
-- 网关只通过 PaddleX `layout-parsing` 协议调用推理模块，不直接访问 vLLM。当前 PDF 按页拆分，每次请求一个页面；本计划继续保持此粒度，不采用整份 PDF 提交。
+- 网关只通过 PaddleX `layout-parsing` 协议调用推理模块，不直接访问 vLLM。网关已新增试验性 `/api/v1/documents/parse-whole` 与 `/api/v1/documents/parse-split` 路由用于对照，但默认 `/api/v1/documents/parse` 与 CLI 仍按页拆分、每次请求一个页面；本计划继续保持逐页粒度，不采用整份 PDF 提交。
 - 此前 T4 运行环境为 Pipeline GPU 1，VLM GPU 2～5、TP=1、DP=4；这些是历史观测，实施前必须重新确认空闲设备、镜像 digest、版本和实际参数。
 - 2026-11-12 采样：40 秒、py-spy 25 Hz（包含 idle 线程），Pipeline GPU 平均 2.4%，四张 VLM GPU 平均 17.5%～20.0%；当时运行时 `SERVING_SERIAL_PIPELINE_CALLS=True`，Pipeline 主要等待识别结果，vLLM 等待队列为空。不是严格受控基准，不能据此承诺提速比例。
 - vLLM DP 主线程出现 `all_reduce` 与 dummy batch。栈驻留比例不等于通信成本或可消除的延迟，不预先判定 DP=4 是瓶颈。

@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-11-22
-updated: 2026-11-27
+updated: 2026-11-29
 scope:
   - ascend-runtime
   - paddleocr-server
@@ -83,15 +83,15 @@ for run in range(4):
 
 | 证据 | 参数和试跑档位 | 通过条件 |
 | --- | --- | --- |
-| VLM 有余量，当前版面块提交受限 | 以实际 `VLRecognition.genai_config.max_concurrency` 为基线，仓库值为 `32`。先试 `48`，有收益再评估 `64`。副本模式先确认各 worker YAML 的生效值和活跃 worker 数。 | 成功页/秒提高，rank 获得更多有效工作，超时和长尾无明显恶化。`max-num-seqs=16` 时 DP4 理论共 64 个运行序列，实际受 token 预算、KV cache 和 rank 分布限制。 |
+| VLM 有余量，当前版面块提交受限 | 以实际 `VLRecognition.genai_config.max_concurrency` 为基线，当前仓库值为 `64`，可对照 `32`、`48` 观察吞吐与排队/长尾权衡。副本模式先确认各 worker YAML 的生效值和活跃 worker 数。 | 成功页/秒提高，rank 获得更多有效工作，超时和长尾无明显恶化。`max-num-seqs=16` 时 DP4 理论共 64 个运行序列，实际受 token 预算、KV cache 和 rank 分布限制。 |
 | 网关逐页发送，VLM 经常空闲 | 从现场 `PDF_PARSER_CONCURRENCY` 基线开始，若为 `1` 则试 `2`，有收益再试 `4`。保持 VLM 子块并发上限不变。若单 Pipeline 本身串行，再单独评估两个 Pipeline worker，在对照中匹配合计子块并发上限，并检查共享 Pipeline NPU 的容量。 | 确实有重叠页面，整份耗时下降。出现排队增长、超时或共享 NPU 饱和时回退。固定逐页业务可另测 `use_queues` 的 `True` 与 `False`。 |
-| 多页直传，版面检测占时高 | 以 `SubModules.LayoutDetection.batch_size=32` 为仓库基线，对照 `16`，记录微批次大小与 NPU 内存。方向分类受限时再单独对照 `DocOrientationClassify.batch_size` 的 `8` 和 `16`，保持 `DocPreprocessor.batch_size=32`。 | CV 秒/页下降，端到端吞吐提升，Pipeline NPU 内存和结果质量稳定。 |
+| 多页直传，版面检测占时高 | 以 `SubModules.LayoutDetection.batch_size=24` 为当前仓库基线，对照 `16`、`32`，记录微批次大小与 NPU 内存。方向分类受限时再单独对照 `DocOrientationClassify.batch_size` 的 `8` 和 `16`，保持 `DocPreprocessor.batch_size=32`。 | CV 秒/页下降，端到端吞吐提升，Pipeline NPU 内存和结果质量稳定。 |
 | 多页直传，实际裁块准备批次常超过 16 页且裁块耗时高 | `layout_prep_cpu_workers` 试 `16 → 32`。保持 VLM 并发和页面批量一致。 | 裁块阶段及整份文档都能重复变快。对逐页入口保持基线值。 |
 | UVDoc 占时高，输入是平整电子 PDF 或平整扫描件 | 先用官方接口的 `useDocUnwarping=false` 做限定样本对照（核对现场 OpenAPI）。需要落入配置时对应 `DocPreprocessor.use_doc_unwarping`。方向分类先保持开启；图表、印章开关只在该类任务明确不需要时单独测试。 | 在业务接受的页型上，正文、表格、坐标和印章检查通过。变形扫描页和拍照件按原开关处理。 |
 | VLM 有持续排队、KV cache 接近满且发生抢占 | 固定并发。若每卡 `VLM_GPU_MEMORY_UTILIZATION` 实际为 `0.3` 且有明确 HBM 余量，试 `0.4`，或单独降低并发比较。若 cache 有余量而序列数持续顶到上限，再独立测试 `VLM_MAX_NUM_SEQS`。`VLM_MAX_NUM_BATCHED_TOKENS` 仅在实测显示 token 调度预算受限时另测。 | 排队或抢占下降，成功页/秒提高，HBM 无异常，容器无 OOM 或重启。 |
 | 固定裁块在 910B 的单副本仍明显慢 | 查实际图模式、dtype、注意力后端和宿主线程。按现场版本文档核对 ACLGraph、绑核、NUMA 和 CPU 配额，再做一项配置的对照。 | 能解释慢在首 token、decode 或宿主侧调度，并给出调整前后的指标。镜像或驱动变更另行评估。 |
 
-副本入口的替换仍匹配 `max_concurrency: 16`，当前模板已经是 `32`。开展副本并发对照前，先确认生成文件确实采用候选值。表中的初值来自仓库或用户报告，现场先核对实际值。见 [Pipeline 配置](../../../paddleocr-server/.harness/context/pipeline-configuration.md#vlrecognition)。
+副本入口的替换仍匹配 `max_concurrency: 16`，当前模板已经是 `64`，因此生成的 `/tmp/pipeline-replicas.yaml` 仍沿用 `64`。开展副本并发对照前，先确认生成文件确实采用候选值。表中的初值来自仓库或用户报告，现场先核对实际值。见 [Pipeline 配置](../../../paddleocr-server/.harness/context/pipeline-configuration.md#vlrecognition)。
 
 ### 4. 可调参数清单
 
@@ -100,8 +100,8 @@ for run in range(4):
 | 参数 | 初值或候选 | 何时调整 |
 | --- | --- | --- |
 | `PDF_PARSER_CONCURRENCY`（CLI `--concurrency`） | 默认 `1`，先试 `2`、`4` | 网关逐页发送时观察实际重叠页数。直调 PaddleX 的实验由诊断客户端控制并发。 |
-| `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` | `single` 对 `replicas` 的 `2`，两副本有收益再试 `4` | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共用的 Pipeline NPU 和 CPU 是否出现争用。 |
-| `PIPELINE_NPU_ID`、`VLM_NPU_IDS`、`VLM_DATA_PARALLEL_SIZE` | 现场 DP4 对 DP1，可进一步试 DP2 | 固定每卡预算和输入负载，核对可见实例、设备挂载和 rank 映射。设备分配用同等级空闲卡，避免 Pipeline 与 VLM 共卡。 |
+| `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` | `single`、`replicas`（`2`/`4`）与 `colocated`（`.env.ascend.template` 默认，`scripts/docker.sh` 从 `.env.ascend` 读取） | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共卡/共用的 Pipeline NPU 和 CPU 是否出现争用。 |
+| `PIPELINE_NPU_ID`、`VLM_NPU_IDS`、`VLM_DATA_PARALLEL_SIZE`、`CONTRACTLENS_COLOCATED_*` | 现场 DP4 对 DP1，可进一步试 DP2；`colocated` 固定 4 卡共卡 DP4 | 固定每卡预算和输入负载，核对可见实例、设备挂载和 rank 映射。`single`/`replicas` 模式使用空闲独立卡分离 Pipeline 与 VLM；`colocated` 模式 4 个 worker 与 4 个 DP rank 一一共享 4 张卡，需实测单卡 HBM 与算力争用。 |
 | `tensor-parallel-size`、`VLM_DATA_PARALLEL_BACKEND` | `1`、`mp` | 作为拓扑控制项记录。仅当现场模型或部署需求需要 TP、或后端版本限制时单独立项验证。TP 扩展须重新核对支持范围、进程和设备映射。 |
 
 #### Pipeline YAML 与请求开关
@@ -154,6 +154,7 @@ for run in range(4):
 - 2026-11-23 补充页面供给、Pipeline、vLLM 和请求层调参清单，记录仓库默认与现场生效值的核对方式。
 - 2026-11-24 对齐当前分支的 Ascend vLLM 启动、Pipeline 批量与并发，以及 FastAPI 超时，现场数据待采集。
 - 2026-11-27 共卡分支采用 `83d23bf` 的 Pipeline 和超时参数，现场数据待采集。
+- 2026-11-29 对齐阶段 3/4 遗留基线口径（`max_concurrency: 64`、`LayoutDetection.batch_size: 24` 与 `colocated` 拓扑说明）。
 
 ## 意外发现
 

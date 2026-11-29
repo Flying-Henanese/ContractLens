@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-09-07
-updated: 2026-11-24
+updated: 2026-11-29
 scope:
   - repository-layout
   - gateway-module
@@ -87,9 +87,14 @@ items are the later stages of this plan, not completed architecture facts.
 
 The current deployment and gateway behavior are recorded in
 the [architecture](../../architecture/README.md). The current branch also has
-an opt-in Ascend Nginx overlay with two or four Pipeline workers. The
+Ascend Nginx overlays for two or four Pipeline workers (`replicas`) as well as
+the four-NPU `colocated` mode (default in `.env.ascend.template`, read from
+`.env.ascend` by `scripts/docker.sh`), plus experimental
+`/api/v1/documents/parse-whole` and `/api/v1/documents/parse-split` PDF routes
+alongside the default per-page `/api/v1/documents/parse` and CLI. The
 [Ascend implementation record](../archive/2026-11-13-ascend-pipeline-replicas.md)
-covers static verification. Use `PDF_PARSER_ENDPOINT` to select a standalone
+and [Ascend colocated record](../archive/2026-11-24-ascend-npu-colocated.md)
+cover static verification. Use `PDF_PARSER_ENDPOINT` to select a standalone
 provider. The gateway still has the historical fallback URL unless that setting
 is supplied, whereas root Compose sets the internal service DNS. See the
 [current platform startup paths](../../../paddleocr-server/.harness/context/runtime-and-config.md)
@@ -459,6 +464,9 @@ part of rollback. There is no persistent application data migration to reverse.
   as configuration references.
 - 2026-11-24: Reconciled current-branch documentation with the direct Ascend
   `vllm serve` startup and the gateway's 600-second document parsing timeout.
+- 2026-11-29: Updated current scope with the 1200-second gateway timeout,
+  experimental `/parse-whole` and `/parse-split` routes, and the Ascend
+  `colocated` topology.
 
 ## Unexpected findings
 

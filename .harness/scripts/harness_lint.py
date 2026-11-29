@@ -7,8 +7,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARNESS_ROOT = REPO_ROOT / ".harness"
 ACTIVE_ROOT = HARNESS_ROOT / "plans" / "active"
+INFERENCE_HARNESS_ROOT = REPO_ROOT / "paddleocr-server" / ".harness"
+INFERENCE_AGENTS = REPO_ROOT / "paddleocr-server" / "AGENTS.md"
 REQUIRED_FIELDS = {"status", "owner", "created", "updated", "scope", "supersedes", "blocked_by"}
 LINK_PATTERN = re.compile(r"(?<!!)\[[^]]+\]\(([^)]+)\)")
+HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+INLINE_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 
 
 def _front_matter(path: Path) -> dict[str, str]:
@@ -49,16 +53,67 @@ def _check_active_plans(errors: list[str]) -> None:
             errors.append(f"{path.relative_to(REPO_ROOT)}: missing from active plan index")
 
 
+def _slugify_heading(heading: str) -> str:
+    text = INLINE_LINK_PATTERN.sub(r"\1", heading).strip().lower()
+    text = re.sub(r"[`*~]", "", text)
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s+", "-", text).strip("-")
+
+
+def _heading_anchors(path: Path, cache: dict[Path, set[str]]) -> set[str]:
+    if path in cache:
+        return cache[path]
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    in_fence = False
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = HEADING_PATTERN.match(line)
+        if not match:
+            continue
+        slug = _slugify_heading(match.group(1))
+        if not slug:
+            continue
+        index = counts.get(slug, 0)
+        counts[slug] = index + 1
+        anchors.add(slug if index == 0 else f"{slug}-{index}")
+    cache[path] = anchors
+    return anchors
+
+
+def _harness_markdown_files() -> list[Path]:
+    files = [REPO_ROOT / "AGENTS.md", *sorted(HARNESS_ROOT.rglob("*.md"))]
+    if INFERENCE_AGENTS.exists():
+        files.append(INFERENCE_AGENTS)
+    if INFERENCE_HARNESS_ROOT.exists():
+        files.extend(sorted(INFERENCE_HARNESS_ROOT.rglob("*.md")))
+    return files
+
+
 def _check_links(errors: list[str]) -> None:
-    for path in [REPO_ROOT / "AGENTS.md", *HARNESS_ROOT.rglob("*.md")]:
+    anchor_cache: dict[Path, set[str]] = {}
+    for path in _harness_markdown_files():
         text = path.read_text(encoding="utf-8-sig")
         for target in LINK_PATTERN.findall(text):
-            clean_target = target.split("#", 1)[0].strip()
-            if not clean_target or "://" in clean_target or clean_target.startswith("mailto:"):
+            stripped_target = target.strip()
+            if "://" in stripped_target or stripped_target.startswith("mailto:"):
                 continue
-            resolved = (path.parent / clean_target).resolve()
+            clean_target, _, anchor = stripped_target.partition("#")
+            clean_target = clean_target.strip()
+            anchor = anchor.strip().lower()
+            resolved = path if not clean_target else (path.parent / clean_target).resolve()
             if not resolved.exists():
                 errors.append(f"{path.relative_to(REPO_ROOT)}: broken local link {clean_target!r}")
+                continue
+            if anchor and resolved.is_file() and resolved.suffix.lower() == ".md":
+                if anchor not in _heading_anchors(resolved, anchor_cache):
+                    errors.append(
+                        f"{path.relative_to(REPO_ROOT)}: broken local anchor {stripped_target!r}"
+                    )
 
 
 def validate_harness() -> list[str]:

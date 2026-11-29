@@ -36,15 +36,26 @@ inference-only references and are not a deployment entry point.
   replicas. Changing `PIPELINE_NPU_ID` changes the worker mount only.
 - `colocated` mode uses four replica workers with a separate physical NPU per
   worker and uses those same cards for one vLLM API Server with DP4. The root
-  lifecycle script derives Compose device parameters from the configured ID lists.
+  lifecycle script (`scripts/docker.sh`) reads literal topology settings
+  (`CONTRACTLENS_PIPELINE_MODE`, `CONTRACTLENS_PIPELINE_WORKERS`, and
+  `CONTRACTLENS_COLOCATED_*`) from `.env.ascend` (or `CONTRACTLENS_ENV_FILE`) when
+  not overridden by non-empty shell environment variables. Because
+  `../.env.ascend.template` defaults to `CONTRACTLENS_PIPELINE_MODE=colocated`,
+  copying the template to `.env.ascend` launches `colocated` unless set to
+  `single` or `replicas` (without `.env.ascend` or env overrides, it falls back to
+  `single`). In `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID
+  lists, exports per-worker device/runtime variables, forces
+  `VLM_DATA_PARALLEL_SIZE=4` and `VLM_DATA_PARALLEL_BACKEND=mp`, and sorts
+  `VLM_NPU_IDS` in ascending numeric order for CANN.
 
 ## Configuration layering
 
 1. The root `.env.template` or `.env.ascend.template` supplies deployment
-   parameters.
+   parameters; for Ascend, `scripts/docker.sh` also reads topology selection and
+   colocated device lists from `.env.ascend` (with shell env vars taking priority).
 2. Root Compose manages the gateway, Pipeline, and VLM in one lifecycle. The
    gateway calls `http://paddleocr-vl-api:8080`; this service runs Nginx when
-   Ascend replica or colocated mode is selected.
+   Ascend `replicas` or `colocated` mode is selected.
 3. Root Compose mounts this directory read-only at `/opt/paddleocr-server` in
    the inference containers. PaddleX reads its Pipeline YAML there, and the CUDA
    VLM entrypoint reads its configuration template there.

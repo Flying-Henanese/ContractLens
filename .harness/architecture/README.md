@@ -52,16 +52,24 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 
 ## Compose 拓扑
 
-- CUDA 和 Ascend 默认均为单 Pipeline。网关等待 `paddleocr-vl-api` 健康，Pipeline 等待
+- 未提供 `.env.ascend` 或未设置拓扑变量时，CUDA 和 Ascend 默认回退为单 Pipeline
+  （`CONTRACTLENS_PIPELINE_MODE=single`）。网关等待 `paddleocr-vl-api` 健康，Pipeline 等待
   vLLM 健康。根 Compose 分别使用 `compose.yaml` 和 `compose.ascend.yaml`。两平台的
   [vLLM 启动路径和设备要求](../../paddleocr-server/.harness/context/runtime-and-config.md)各自维护。
-- Ascend 可在调用 `scripts/docker.sh` 时设置环境变量 `CONTRACTLENS_PIPELINE_MODE=replicas`，
-  通过 `CONTRACTLENS_PIPELINE_WORKERS=2` 或 `4` 选择副本数。Overlay 将
-  `paddleocr-vl-api` 替换为 Nginx，Nginx 等待所有 Pipeline worker 健康，再为请求做
-  `least_conn` 分发。各 worker 共享 Pipeline 设备配置与一个 vLLM 服务。网关沿用原服务名和协议。
-- Ascend 可另外选择 `CONTRACTLENS_PIPELINE_MODE=colocated`。四个 Pipeline worker 分别挂载
-  四张 NPU，各卡同时运行共享 vLLM API Server 的一个 DP rank。Nginx 按文档请求分流，
-  vLLM 按版面块在 rank 间分流。设备节点与 CANN 可见编号由启动参数映射。
+- 对 Ascend，`scripts/docker.sh` 会从 `.env.ascend`（或 `CONTRACTLENS_ENV_FILE`）读取
+  `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` 与
+  `CONTRACTLENS_COLOCATED_*` 字面拓扑参数，非空 Shell 环境变量优先级高于文件值。
+  `.env.ascend.template` 默认配置为 `CONTRACTLENS_PIPELINE_MODE=colocated`；将模板复制为
+  `.env.ascend` 启动时默认进入四卡共卡模式，可通过设置为 `single` 或 `replicas` 切换。
+- 选择 `CONTRACTLENS_PIPELINE_MODE=replicas` 时，可通过
+  `CONTRACTLENS_PIPELINE_WORKERS=2` 或 `4` 选择副本数。Overlay 将 `paddleocr-vl-api` 替换为
+  Nginx，Nginx 等待所有 Pipeline worker 健康，再为请求做 `least_conn` 分发。各 worker 共享
+  Pipeline 设备配置与一个 vLLM 服务。网关沿用原服务名和协议。
+- 选择 `CONTRACTLENS_PIPELINE_MODE=colocated` 时，四个 Pipeline worker 分别挂载四张 NPU，
+  各卡同时运行共享 vLLM API Server 的一个 DP rank；`scripts/docker.sh` 会校验四卡配置并
+  强制导出 `VLM_DATA_PARALLEL_SIZE=4`、`VLM_DATA_PARALLEL_BACKEND=mp` 及升序排列的
+  `VLM_NPU_IDS`。Nginx 按文档请求分流，vLLM 按版面块在 rank 间分流。设备节点与 CANN
+  可见编号由启动参数映射。
 - Ascend 的启动、设备映射、并发容量和真实解析仍需目标主机验证。见
   [推理验证清单](../../paddleocr-server/.harness/checklists/verification.md)。
 
