@@ -2,6 +2,22 @@
 
 本文件记录会过期的远端运行观测，不是客户端配置或永久产品规格。每次依赖这些信息前必须重新运行健康检查并核对实际响应。
 
+## 2026-11-30 T4 CUDA 证件 OCR 部署验证
+
+在 `/home/mineru_dev/projects/ContractLens` 保留已存在的 `tmp/pdfs/`，将工作区快进到
+`0bc5751`。使用 `CONTRACTLENS_PLATFORM=cuda bash scripts/docker.sh` 校验配置、重建
+网关镜像并更新 Compose。网关重新创建，PaddleX 和 vLLM 沿用运行中的 CUDA 容器。
+`.env` 配置本次验证的 systemone 端点，证件增强默认关闭。
+
+网关 `8888/openapi.json`、PaddleX `8880/health`、vLLM `8118/v1/models` 均返回 HTTP 200，
+三容器均健康。向实际网关 `/api/v1/documents/parse-split` 提交三页合成扫描附件，未传开关
+与显式关闭均返回 3 个 `Picture`。显式开启后返回 2 个 `IdCard` 和 1 个 `IdCardOffshore`，
+校验状态为 1 个 `valid`、2 个 `unapplicable`。三份响应均在内存通过结果契约验证。
+在 T4 隔离网关中复用真实 PaddleX，并让测试分类端点超时，确认 HTTP 502 和脱敏错误。
+
+隔离容器中依赖锁定检查、CUDA Compose 配置、Harness 和 Ruff 检查已通过。Pytest 为
+97 项通过、4 项跳过。合成证件及响应仅在烟测进程内存中处理。
+
 ## 2026-11-27 T4 CUDA `.env` 部署验证
 
 在 `/home/mineru_dev/projects/ContractLens` 停止并移除旧实验分支 `8f72fa0` 的七个容器，再切到
