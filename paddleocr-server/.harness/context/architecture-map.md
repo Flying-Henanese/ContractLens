@@ -28,9 +28,9 @@ and the inference startup scripts. Root Compose mounts the complete directory re
 `/opt/paddleocr-server` in Pipeline and vLLM containers. `PaddleOCR-VL-1.6.yaml` keeps
 the VLM URL at `http://paddleocr-vlm-server:8118/v1`.
 
-The local two-service Compose files omit the gateway and are retained only as
-historical configuration references. They are not valid ContractLens production
-topologies.
+The local `compose.yaml` omits the gateway and is retained only as a
+historical CUDA configuration reference. It is not a valid ContractLens production
+topology.
 
 ## Device mapping
 

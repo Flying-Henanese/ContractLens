@@ -16,7 +16,7 @@ External caller -> ContractLens gateway -> PaddleX Pipeline -> vLLM ranks
 
 The module keeps CUDA and Ascend inference settings separate, but it is not an
 independently deployable ContractLens product. Use root Compose and
-`scripts/docker.sh`; never use this directory's historical two-service Compose or
+`scripts/docker.sh`; never use this directory's historical CUDA Compose or
 host launcher to operate the product.
 
 ## Inference capabilities
@@ -35,9 +35,7 @@ host launcher to operate the product.
 - `vllm_config.yaml`, `docker/vlm-entrypoint.sh`: CUDA vLLM runtime template and
   startup script with a device-count check.
 - `../compose.ascend.yaml`: starts Ascend vLLM directly with model mount and CLI flags.
-- `docker/vlm-entrypoint-ascend.sh`: retained startup script for the imported
-  inference-only Ascend Compose.
-- `compose.yaml`, `compose.ascend.yaml`, `start_vl.sh`: imported historical
+- `compose.yaml`, `start_vl.sh`: imported historical CUDA
   inference-only references, not production entry points.
 
 ## Verification status

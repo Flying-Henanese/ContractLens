@@ -4,16 +4,98 @@ set -Eeuo pipefail
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 readonly ACTION="${1:-config}"
-readonly CONTRACTLENS_PLATFORM="${CONTRACTLENS_PLATFORM:-cuda}"
+
+cd "${PROJECT_ROOT}"
+
+# Read only literal settings. Do not execute any Compose env file as Bash.
+read_env_value() {
+    local file="$1" name="$2"
+    if [[ ! -f "${file}" ]]; then
+        return 0
+    fi
+    awk -v name="${name}" -v single_quote="'" '
+        { sub(/\r$/, "") }
+        $0 ~ "^[[:space:]]*(export[[:space:]]+)?" name "[[:space:]]*=" {
+            value = $0
+            sub(/^[^=]*=[[:blank:]]*/, "", value)
+            sub(/[[:space:]]+#.*$/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            quote = substr(value, 1, 1)
+            if (length(value) > 1 && (quote == "\"" || quote == single_quote) &&
+                substr(value, length(value)) == quote) {
+                value = substr(value, 2, length(value) - 2)
+            }
+        }
+        END { print value }
+    ' "${file}"
+}
+
+resolve_platform_and_env() {
+    local shell_platform="${CONTRACTLENS_PLATFORM-}"
+    local shell_env_file="${CONTRACTLENS_ENV_FILE-}"
+    local dotenv_file="${PROJECT_ROOT}/.env"
+    local ascend_env_file="${PROJECT_ROOT}/.env.ascend"
+    local file_platform
+
+    if [[ -n "${shell_env_file}" ]]; then
+        RESOLVED_ENV_FILE="${shell_env_file}"
+        if [[ -n "${shell_platform}" ]]; then
+            RESOLVED_PLATFORM="${shell_platform}"
+        else
+            file_platform="$(read_env_value "${shell_env_file}" CONTRACTLENS_PLATFORM)"
+            RESOLVED_PLATFORM="${file_platform:-cuda}"
+        fi
+        return
+    fi
+
+    if [[ -n "${shell_platform}" ]]; then
+        RESOLVED_PLATFORM="${shell_platform}"
+        if [[ "${shell_platform}" == ascend ]]; then
+            if [[ -f "${ascend_env_file}" ]]; then
+                RESOLVED_ENV_FILE="${ascend_env_file}"
+            elif [[ -f "${dotenv_file}" && "$(read_env_value "${dotenv_file}" CONTRACTLENS_PLATFORM)" == ascend ]]; then
+                RESOLVED_ENV_FILE="${dotenv_file}"
+            else
+                RESOLVED_ENV_FILE="${ascend_env_file}"
+            fi
+        else
+            RESOLVED_ENV_FILE="${dotenv_file}"
+        fi
+        return
+    fi
+
+    file_platform="$(read_env_value "${dotenv_file}" CONTRACTLENS_PLATFORM)"
+    if [[ -n "${file_platform}" ]]; then
+        RESOLVED_PLATFORM="${file_platform}"
+        RESOLVED_ENV_FILE="${dotenv_file}"
+        return
+    fi
+
+    if [[ ! -f "${dotenv_file}" ]]; then
+        file_platform="$(read_env_value "${ascend_env_file}" CONTRACTLENS_PLATFORM)"
+        if [[ -n "${file_platform}" ]]; then
+            RESOLVED_PLATFORM="${file_platform}"
+            RESOLVED_ENV_FILE="${ascend_env_file}"
+            return
+        fi
+    fi
+
+    RESOLVED_PLATFORM="cuda"
+    RESOLVED_ENV_FILE="${dotenv_file}"
+}
+
+RESOLVED_PLATFORM=""
+RESOLVED_ENV_FILE=""
+resolve_platform_and_env
+readonly CONTRACTLENS_PLATFORM="${RESOLVED_PLATFORM}"
+readonly CONTRACTLENS_ENV_FILE="${RESOLVED_ENV_FILE}"
 
 case "${CONTRACTLENS_PLATFORM}" in
     cuda)
         readonly COMPOSE_FILE="${PROJECT_ROOT}/compose.yaml"
-        readonly DEFAULT_ENV_FILE="${PROJECT_ROOT}/.env"
         ;;
     ascend)
         readonly COMPOSE_FILE="${PROJECT_ROOT}/compose.ascend.yaml"
-        readonly DEFAULT_ENV_FILE="${PROJECT_ROOT}/.env.ascend"
         ;;
     *)
         echo "CONTRACTLENS_PLATFORM must be cuda or ascend; received: ${CONTRACTLENS_PLATFORM}" >&2
@@ -21,28 +103,11 @@ case "${CONTRACTLENS_PLATFORM}" in
         ;;
 esac
 
-cd "${PROJECT_ROOT}"
-readonly CONTRACTLENS_ENV_FILE="${CONTRACTLENS_ENV_FILE:-${DEFAULT_ENV_FILE}}"
-
-# Read only literal topology settings. Do not execute the Compose env file as Bash.
 topology_setting() {
     local name="$1" fallback="$2" value
     value="${!name-}"
     if [[ -z "${value}" && "${CONTRACTLENS_PLATFORM}" == ascend && -f "${CONTRACTLENS_ENV_FILE}" ]]; then
-        value="$(awk -v name="${name}" -v single_quote="'" '
-            $0 ~ "^[[:space:]]*(export[[:space:]]+)?" name "[[:space:]]*=" {
-                value = $0
-                sub(/^[^=]*=[[:blank:]]*/, "", value)
-                sub(/[[:space:]]+#.*$/, "", value)
-                sub(/[[:space:]]+$/, "", value)
-                quote = substr(value, 1, 1)
-                if (length(value) > 1 && (quote == "\"" || quote == single_quote) &&
-                    substr(value, length(value)) == quote) {
-                    value = substr(value, 2, length(value) - 2)
-                }
-            }
-            END { print value }
-        ' "${CONTRACTLENS_ENV_FILE}")"
+        value="$(read_env_value "${CONTRACTLENS_ENV_FILE}" "${name}")"
     fi
     printf '%s\n' "${value:-${fallback}}"
 }
@@ -153,7 +218,7 @@ case "${ACTION}" in
         compose up --detach --remove-orphans
         ;;
     down)
-        compose down
+        compose down --remove-orphans
         ;;
     restart)
         compose restart
@@ -165,7 +230,7 @@ case "${ACTION}" in
         compose ps
         ;;
     *)
-        echo "Usage: CONTRACTLENS_PLATFORM={cuda|ascend} $0 {config|build|up|down|restart|logs|ps}" >&2
+        echo "Usage: [CONTRACTLENS_PLATFORM={cuda|ascend}] $0 {config|build|up|down|restart|logs|ps}" >&2
         exit 2
         ;;
 esac

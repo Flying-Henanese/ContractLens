@@ -50,12 +50,16 @@ bash scripts/docker.sh up
 bash scripts/docker.sh ps
 ```
 
-默认是 CUDA Compose。Ascend 使用独立的完整 Compose 文件：
+默认是 CUDA Compose。Ascend 使用独立的完整 Compose 文件；`.env.ascend.template` 已设置
+`CONTRACTLENS_PLATFORM=ascend`，复制为 `.env.ascend`（仓库根目录无 `.env` 时）或 `.env` 后，
+`scripts/docker.sh` 会自动读取目标平台与拓扑配置（Shell 环境变量优先），且 `down` 会通过
+`--remove-orphans` 清理所有旧拓扑容器：
 
 ```bash
 cp .env.ascend.template .env.ascend
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh up
+bash scripts/docker.sh config
+bash scripts/docker.sh up
+bash scripts/docker.sh down
 ```
 
 本地没有 Docker、目标驱动、模型缓存或 GPU/NPU 时，不要尝试运行上述命令；可先运行离线

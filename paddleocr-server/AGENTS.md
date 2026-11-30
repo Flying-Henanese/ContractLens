@@ -23,11 +23,11 @@ api -> paddleocr-vl-api -> paddleocr-vlm-server
 Ascend `replicas` mode runs Nginx as `paddleocr-vl-api` and adds two or four
 Pipeline workers sharing one NPU; Ascend `colocated` mode (the default in
 `../.env.ascend.template`) runs four Pipeline workers paired 1:1 with four vLLM
-DP ranks across four NPUs. For Ascend, `scripts/docker.sh` reads topology settings
-from `../.env.ascend` (when not overridden by non-empty shell env vars) and manages
-the selected topology.
+DP ranks across four NPUs. `scripts/docker.sh` resolves `CONTRACTLENS_PLATFORM`
+and Ascend topology settings from `../.env` or `../.env.ascend` (when not overridden
+by non-empty shell env vars) and passes `--remove-orphans` on `up` and `down`.
 
-The local `compose*.yaml` files and `start_vl.sh` remain imported inference-only
+The local `compose.yaml` and `start_vl.sh` remain imported CUDA inference-only
 references. They may help inspect the original hardware configuration, but must not
 be used to deploy ContractLens or manage its production containers: they omit the
 gateway and can conflict with the root Compose service names and ports.
@@ -78,15 +78,13 @@ user direction.
   Compose overlays.
 - `../.env.template`, `../.env.ascend.template`: supported deployment templates.
 - `docker/vlm-entrypoint.sh`: CUDA VLM startup validation and temporary config
-  generation from `vllm_config.yaml` (`docker/vlm-entrypoint-ascend.sh` is retained
-  only for the historical inference-only `compose.ascend.yaml`).
+  generation from `vllm_config.yaml`.
 - `docker/pipeline-replicas-entrypoint-ascend.sh`, `nginx/replicas.conf.template`:
   Ascend worker startup and Nginx proxy template used by replica/colocated overlays.
 - `PaddleOCR-VL-1.6.yaml`: Pipeline configuration. Its Compose VLM URL must remain
   `http://paddleocr-vlm-server:8118/v1`.
-- `vllm_config.yaml`: CUDA vLLM template (and historical inference-only Ascend
-  template); `docker/vlm-entrypoint.sh` generates a temporary copy rather than
-  modifying this file.
+- `vllm_config.yaml`: CUDA vLLM template; `docker/vlm-entrypoint.sh` generates a
+  temporary copy rather than modifying this file.
 - `.harness/context/`: inference-internal configuration explanations. Root
   architecture and operations documents take precedence for deployment facts.
 

@@ -52,15 +52,19 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 
 ## Compose 拓扑
 
-- 未提供 `.env.ascend` 或未设置拓扑变量时，CUDA 和 Ascend 默认回退为单 Pipeline
-  （`CONTRACTLENS_PIPELINE_MODE=single`）。网关等待 `paddleocr-vl-api` 健康，Pipeline 等待
-  vLLM 健康。根 Compose 分别使用 `compose.yaml` 和 `compose.ascend.yaml`。两平台的
+- `scripts/docker.sh` 从 `CONTRACTLENS_ENV_FILE`、`.env` 或（不存在 `.env` 时的）`.env.ascend`
+  读取 `CONTRACTLENS_PLATFORM`（默认 `cuda`），非空 Shell 环境变量优先；`up` 与 `down` 均传递
+  `--remove-orphans`，避免切换平台或缩减副本后遗留旧容器。未提供环境文件或未设置拓扑变量时，
+  CUDA 和 Ascend 默认回退为单 Pipeline（`CONTRACTLENS_PIPELINE_MODE=single`）。网关等待
+  `paddleocr-vl-api` 健康，Pipeline 等待 vLLM 健康。根 Compose 分别使用 `compose.yaml` 和
+  `compose.ascend.yaml`。两平台的
   [vLLM 启动路径和设备要求](../../paddleocr-server/.harness/context/runtime-and-config.md)各自维护。
-- 对 Ascend，`scripts/docker.sh` 会从 `.env.ascend`（或 `CONTRACTLENS_ENV_FILE`）读取
+- 对 Ascend，`scripts/docker.sh` 会从所选环境文件（`.env.ascend`、`.env` 或 `CONTRACTLENS_ENV_FILE`）读取
   `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` 与
   `CONTRACTLENS_COLOCATED_*` 字面拓扑参数，非空 Shell 环境变量优先级高于文件值。
-  `.env.ascend.template` 默认配置为 `CONTRACTLENS_PIPELINE_MODE=colocated`；将模板复制为
-  `.env.ascend` 启动时默认进入四卡共卡模式，可通过设置为 `single` 或 `replicas` 切换。
+  `.env.ascend.template` 默认配置为 `CONTRACTLENS_PLATFORM=ascend` 与
+  `CONTRACTLENS_PIPELINE_MODE=colocated`；将模板复制为 `.env.ascend`（无 `.env` 时）或 `.env`
+  后可直接运行 `scripts/docker.sh` 进入四卡共卡模式，也可通过设置为 `single` 或 `replicas` 切换。
 - 选择 `CONTRACTLENS_PIPELINE_MODE=replicas` 时，可通过
   `CONTRACTLENS_PIPELINE_WORKERS=2` 或 `4` 选择副本数。Overlay 将 `paddleocr-vl-api` 替换为
   Nginx，Nginx 等待所有 Pipeline worker 健康，再为请求做 `least_conn` 分发。各 worker 共享

@@ -7,8 +7,8 @@ ContractLens 的独立部署项目。生产环境使用仓库根目录的统一�
 ContractLens api -> PaddleX Pipeline -> PaddleOCR-VL / vLLM
 ```
 
-不要在本目录执行 `docker compose -f compose.ascend.yaml up`：该历史双服务配置没有
-ContractLens 网关，并可能与根 Compose 的服务名或端口冲突。
+本目录旧有的 `paddleocr-server/compose.ascend.yaml` 与 `vlm-entrypoint-ascend.sh` 已移除；
+Ascend 部署必须从仓库根目录通过 `scripts/docker.sh` 使用根 `compose.ascend.yaml`。
 
 ## 当前验证状态
 
@@ -32,24 +32,27 @@ NVIDIA 镜像，并在目标主机上验证该预期。
 
 ## 根目录生产启动
 
-从仓库根目录复制模板并按已核对的 NPU 分配调整环境文件：
+从仓库根目录复制模板并按已核对的 NPU 分配调整环境文件。模板已预设
+`CONTRACTLENS_PLATFORM=ascend`；无根目录 `.env` 时复制为 `.env.ascend`（或直接写为 `.env`），
+`scripts/docker.sh` 会自动识别平台和拓扑（Shell 环境变量仍可临时覆盖），`down` 也会通过
+`--remove-orphans` 清理所有旧容器：
 
 ```bash
 cp .env.ascend.template .env.ascend
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
+bash scripts/docker.sh config
 ```
 
 首次启动或网关 `pyproject.toml`、`uv.lock`、Dockerfile、镜像构建参数变化时才构建网关镜像：
 
 ```bash
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh build
+bash scripts/docker.sh build
 ```
 
 无论是否构建，都通过同一入口启动并检查所选拓扑的服务。
 
 ```bash
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh up
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh ps
+bash scripts/docker.sh up
+bash scripts/docker.sh ps
 ```
 
 确认网关 `http://127.0.0.1:8888/openapi.json`、PaddleX
@@ -66,8 +69,6 @@ healthcheck 本身请求容器内 `/v1/models`。根 Ascend Compose 不发布 `8
 普通副本模式使用 `PIPELINE_NPU_ID` 选择设备节点，worker 的 CANN 可见编号固定为 `3`。
 四卡共卡模式可以分别配置每个 worker 的设备节点和可见编号。Pipeline 在容器内使用 `npu:0`。
 
-本目录的 `compose.ascend.yaml` 仅保留为导入前的推理模块参考，不能替代上述根目录流程。
-
 ## 多 Pipeline 静态适配
 
 此功能尚未在昇腾主机验证。需要 Docker Compose >= 2.24.4（支持 `!override`）。
@@ -83,10 +84,9 @@ CONTRACTLENS_PIPELINE_WORKERS=2
 PIPELINE_SUBGRAPH_CONCURRENCY=16
 ```
 
-脚本读取 `.env.ascend` 中的模式和副本数。Shell 中同名的非空变量可临时覆盖文件值。
+脚本自动从 `.env.ascend`（或 `.env`）读取平台、模式和副本数。Shell 中同名的非空变量可临时覆盖文件值。
 
 ```bash
-export CONTRACTLENS_PLATFORM=ascend
 bash scripts/docker.sh config
 bash scripts/docker.sh up
 bash scripts/docker.sh ps
@@ -103,7 +103,8 @@ Nginx 不挂载 NPU，不自动重发 POST。普通副本和共卡模式共用�
 烟测和并发测试，核对结果质量、超时、NPU 内存与重启次数。静态检查不代表这些项目通过。
 真实结果仅写入 `output/smoke/`。网关重试仍由原有 `PDF_PARSER_RETRIES` 控制。
 
-恢复单 Pipeline 时，将 env 文件中的模式设为 `single`，然后运行 `bash scripts/docker.sh up`。
+恢复单 Pipeline 时，将 env 文件中的模式设为 `single`，然后运行 `bash scripts/docker.sh up`
+（停机使用 `bash scripts/docker.sh down`，脚本会附带 `--remove-orphans`）。
 统一入口会恢复原 Pipeline 服务并移除副本，无需手动启动或停止独立容器。
 
 ## 四卡共卡部署
@@ -112,11 +113,10 @@ Nginx 不挂载 NPU，不自动重发 POST。普通副本和共卡模式共用�
 `http://paddleocr-vlm-server:8118/v1`。单个 vLLM API Server 以 `TP=1`、`DP=4`、`mp`
 启动并在四个 rank 间分发版面块。Nginx 继续在四个 PaddleX worker 间分发文档请求。
 
-模板已经设置 `CONTRACTLENS_PIPELINE_MODE=colocated` 和三组卡号。复制成 `.env.ascend` 后，
-在仓库根目录运行以下命令检查配置。
+模板已经设置 `CONTRACTLENS_PLATFORM=ascend`、`CONTRACTLENS_PIPELINE_MODE=colocated` 和三组卡号。
+复制成 `.env.ascend`（无 `.env` 时）后，在仓库根目录运行以下命令检查配置。
 
 ```bash
-export CONTRACTLENS_PLATFORM=ascend
 bash scripts/docker.sh config
 bash scripts/docker.sh config --format json
 ```

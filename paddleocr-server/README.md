@@ -55,7 +55,7 @@ data-parallel-backend: mp
 
 ## 历史推理模块 Compose 参考（非 ContractLens 部署入口）
 
-本目录保留的两个 Compose 文件反映导入前的 Pipeline/VLM 配置关系，但其旧环境模板
+本目录仅保留历史 CUDA `compose.yaml` 参考（已移除旧 Ascend 方案文件），其旧环境模板
 并未作为 ContractLens 文件提供，也不启动网关。不要执行这些旧命令；生产环境中的设备、
 缓存和镜像参数应从根 `.env.template` 或 `.env.ascend.template` 设置，并由根 Compose
 统一编排。

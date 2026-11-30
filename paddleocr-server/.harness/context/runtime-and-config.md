@@ -5,8 +5,8 @@
 This directory documents the imported inference module. ContractLens production
 configuration is authoritative at the repository root: `compose.yaml`,
 `compose.ascend.yaml`, `.env.template`, `.env.ascend.template`, and
-`scripts/docker.sh`. The local two-service Compose files are historical
-inference-only references and are not a deployment entry point.
+`scripts/docker.sh`. The local `compose.yaml` is a historical CUDA
+inference-only reference and is not a deployment entry point.
 
 ## Supported production environments
 
@@ -28,31 +28,34 @@ inference-only references and are not a deployment entry point.
   Pipeline sets `ASCEND_RT_VISIBLE_DEVICES` from `PIPELINE_NPU_ID` (default `7`).
   vLLM sets it from `VLM_NPU_IDS` (default `4,5,6`), with DP `3` and HBM-use parameter `0.3`.
 - Ascend vLLM uses `quay.io/ascend/vllm-ascend:v0.30.0rc2` and starts `vllm serve`
-  directly. Compose supplies the model path and serving flags. `ASCEND_VLM_IMAGE_TAG`
-  remains in the env template. The effective image is set by `image:` in the root Ascend Compose.
+  directly. Compose supplies the model path and serving flags. The effective
+  image is set by `image:` in the root Ascend Compose.
 - Replica workers default to `ASCEND_PRIVILEGED=false`. Their device mount uses
   `/dev/davinci${PIPELINE_NPU_ID:-7}` while their `ASCEND_RT_VISIBLE_DEVICES` is fixed
   at `3`. Check which physical device the target runtime exposes before enabling
   replicas. Changing `PIPELINE_NPU_ID` changes the worker mount only.
 - `colocated` mode uses four replica workers with a separate physical NPU per
   worker and uses those same cards for one vLLM API Server with DP4. The root
-  lifecycle script (`scripts/docker.sh`) reads literal topology settings
-  (`CONTRACTLENS_PIPELINE_MODE`, `CONTRACTLENS_PIPELINE_WORKERS`, and
-  `CONTRACTLENS_COLOCATED_*`) from `.env.ascend` (or `CONTRACTLENS_ENV_FILE`) when
-  not overridden by non-empty shell environment variables. Because
-  `../.env.ascend.template` defaults to `CONTRACTLENS_PIPELINE_MODE=colocated`,
-  copying the template to `.env.ascend` launches `colocated` unless set to
-  `single` or `replicas` (without `.env.ascend` or env overrides, it falls back to
-  `single`). In `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID
-  lists, exports per-worker device/runtime variables, forces
-  `VLM_DATA_PARALLEL_SIZE=4` and `VLM_DATA_PARALLEL_BACKEND=mp`, and sorts
-  `VLM_NPU_IDS` in ascending numeric order for CANN.
+  lifecycle script (`scripts/docker.sh`) reads `CONTRACTLENS_PLATFORM` and literal
+  topology settings (`CONTRACTLENS_PIPELINE_MODE`, `CONTRACTLENS_PIPELINE_WORKERS`,
+  and `CONTRACTLENS_COLOCATED_*`) from `CONTRACTLENS_ENV_FILE`, `.env`, or
+  `.env.ascend` (when `.env` does not exist) when not overridden by non-empty shell
+  environment variables, and passes `--remove-orphans` on both `up` and `down`.
+  Because `../.env.ascend.template` defaults to `CONTRACTLENS_PLATFORM=ascend` and
+  `CONTRACTLENS_PIPELINE_MODE=colocated`, copying the template to `.env.ascend`
+  (with no `.env`) or `.env` launches `colocated` unless set to `single` or
+  `replicas` (without an env file or overrides, it falls back to CUDA `single`).
+  In `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID lists, exports
+  per-worker device/runtime variables, forces `VLM_DATA_PARALLEL_SIZE=4` and
+  `VLM_DATA_PARALLEL_BACKEND=mp`, and sorts `VLM_NPU_IDS` in ascending numeric
+  order for CANN.
 
 ## Configuration layering
 
 1. The root `.env.template` or `.env.ascend.template` supplies deployment
-   parameters; for Ascend, `scripts/docker.sh` also reads topology selection and
-   colocated device lists from `.env.ascend` (with shell env vars taking priority).
+   parameters; `scripts/docker.sh` also reads `CONTRACTLENS_PLATFORM` and Ascend
+   topology settings from `.env` or `.env.ascend` (with shell env vars taking
+   priority).
 2. Root Compose manages the gateway, Pipeline, and VLM in one lifecycle. The
    gateway calls `http://paddleocr-vl-api:8080`; this service runs Nginx when
    Ascend `replicas` or `colocated` mode is selected.

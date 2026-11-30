@@ -17,10 +17,9 @@ vLLM 使用 GPU 1–4、DP=4。旧 `tmp/pdfs/` 文件保留。
 识别出预期标题并通过 `validate_result.py`。结果位于本地 `output/smoke/` 的
 `t4-cuda-cc28932-gateway.json` 和 `t4-cuda-cc28932-paddlex-cli.json`。
 
-> 注：上述从 `.env` 读取 `CONTRACTLENS_PLATFORM` 及 `down --remove-orphans` 的行为属于
-> `codex/ascend-pipeline-replicas`（`cc28932`）；当前分支 `codex/ascend-npu-colocated` 的
-> `scripts/docker.sh` 仅从 Shell 环境变量读取 `CONTRACTLENS_PLATFORM`（默认 `cuda`），且 `down`
-> 不带 `--remove-orphans`（只对 Ascend 拓扑变量读取 `.env.ascend`）。
+> 注：上述 2026-11-27 T4 实机烟测记录于 `codex/ascend-pipeline-replicas`（`cc28932`）；当前分支
+> `codex/ascend-npu-colocated` 现已同样支持从 `.env`（或无 `.env` 时的 `.env.ascend`）读取
+> `CONTRACTLENS_PLATFORM`，并在 `down` 时传递 `--remove-orphans`（尚未在目标主机实机复验）。
 
 ## 其他分支的历史观测（2026-11-13，T4 CUDA 副本实验）
 

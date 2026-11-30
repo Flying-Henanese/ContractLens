@@ -71,7 +71,10 @@ def test_unified_ascend_compose_keeps_gateway_and_inference_in_one_lifecycle():
     assert "ASCEND_RT_VISIBLE_DEVICES" in compose
     assert "./paddleocr-server:/opt/paddleocr-server:ro" in compose
     assert compose.count("./paddleocr-server:/opt/paddleocr-server:ro") == 2
-    assert "/opt/paddleocr-server/docker/vlm-entrypoint-ascend.sh" in compose
+    assert 'entrypoint: ["vllm"]' in compose
+    assert "/models/PaddleOCR-VL" in compose
+    assert "vlm-entrypoint-ascend.sh" not in compose
+    assert "ASCEND_VLM_IMAGE_TAG" not in compose
     assert "${VLM_NPU_IDS:-4,5,6}" in compose
     assert "${VLM_DATA_PARALLEL_SIZE:-3}" in compose
     assert "${VLM_GPU_MEMORY_UTILIZATION:-0.3}" in compose
@@ -80,7 +83,11 @@ def test_unified_ascend_compose_keeps_gateway_and_inference_in_one_lifecycle():
 
 def test_ascend_environment_template_preserves_inference_defaults():
     env_template = (ROOT / ".env.ascend.template").read_text(encoding="utf-8")
+    cuda_env_template = (ROOT / ".env.template").read_text(encoding="utf-8")
 
+    assert "CONTRACTLENS_PLATFORM=cuda" in cuda_env_template
+    assert "CONTRACTLENS_PLATFORM=ascend" in env_template
+    assert "ASCEND_VLM_IMAGE_TAG" not in env_template
     assert "PIPELINE_NPU_ID=7" in env_template
     assert "VLM_NPU_IDS=4,5,6" in env_template
     assert "VLM_DATA_PARALLEL_SIZE=3" in env_template
@@ -108,6 +115,7 @@ def test_linux_docker_helper_wraps_expected_compose_actions():
     assert "CONTRACTLENS_PLATFORM" in helper
     assert "CONTRACTLENS_ENV_FILE" in helper
     assert "compose.ascend.yaml" in helper
+    assert "compose down --remove-orphans" in helper
     assert not (ROOT / "scripts" / "docker.ps1").exists()
 
 
@@ -115,9 +123,6 @@ def test_imported_inference_module_defers_production_lifecycle_to_root():
     agent_instructions = (ROOT / "paddleocr-server" / "AGENTS.md").read_text(encoding="utf-8")
     ascend_guide = (ROOT / "paddleocr-server" / "ASCEND.md").read_text(encoding="utf-8")
     cuda_reference = (ROOT / "paddleocr-server" / "compose.yaml").read_text(encoding="utf-8")
-    ascend_reference = (ROOT / "paddleocr-server" / "compose.ascend.yaml").read_text(
-        encoding="utf-8"
-    )
 
     assert "scripts/docker.sh" in agent_instructions
     assert "scripts/docker.sh" in ascend_guide
@@ -129,4 +134,6 @@ def test_imported_inference_module_defers_production_lifecycle_to_root():
     assert "设备编号 `4,5,6,7` 可用" in ascend_guide
     assert "`pyproject.toml`、`uv.lock`、Dockerfile" in ascend_guide
     assert "ContractLens production must use the root" in cuda_reference
-    assert "ContractLens production must use the root" in ascend_reference
+    assert not (ROOT / "paddleocr-server" / "compose.ascend.yaml").exists()
+    assert not (ROOT / "paddleocr-server" / "docker" / "vlm-entrypoint-ascend.sh").exists()
+    assert not (ROOT / "paddleocr-server" / ".env.ascend.example").exists()

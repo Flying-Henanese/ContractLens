@@ -125,16 +125,19 @@ bash scripts/docker.sh ps
 bash scripts/docker.sh logs
 ```
 
-Other supported actions are `restart` and `down`. The gateway health check requests
+Other supported actions are `restart` and `down` (which passes `--remove-orphans` so
+containers from other topologies are always removed). The gateway health check requests
 `http://127.0.0.1:8888/openapi.json` inside its container. The external document API
 is available at `http://<host>:${PDF_PARSER_PORT}`.
 
-For Ascend, prefix the same command with `CONTRACTLENS_PLATFORM=ascend`:
+For Ascend, `.env.ascend.template` sets `CONTRACTLENS_PLATFORM=ascend`; copying it to
+`.env.ascend` (when `.env` is absent) or `.env` lets `scripts/docker.sh` select Ascend
+automatically (shell env vars still take priority):
 
 ```bash
 cp .env.ascend.template .env.ascend
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh up
+bash scripts/docker.sh config
+bash scripts/docker.sh up
 ```
 
 ## T4 rollout

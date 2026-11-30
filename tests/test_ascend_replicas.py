@@ -60,7 +60,8 @@ def test_resolved_ascend_replicas(workers):
             for device in worker["devices"]
         )
         assert "paddleocr-vlm-server" in worker["depends_on"]
-    assert services["paddleocr-vlm-server"]["environment"]["VLM_DATA_PARALLEL_SIZE"] == "3"
+    vlm_command = services["paddleocr-vlm-server"]["command"]
+    assert vlm_command[vlm_command.index("--data-parallel-size") + 1] == "3"
 
 
 def _colocated_config(**overrides: str) -> subprocess.CompletedProcess[str]:
@@ -162,3 +163,211 @@ def test_invalid_ascend_colocated_config(variable, value, message):
     result = _colocated_config(**{variable: value})
     assert result.returncode == 2
     assert message in result.stderr
+
+
+def _run_docker_helper_stub(
+    tmp_path: Path,
+    action: str,
+    *,
+    files: dict[str, str | bytes] | None = None,
+    env: dict[str, str] | None = None,
+    extra_args: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[str]:
+    if not (bash := shutil.which("bash")):
+        pytest.skip("Bash required for the deployment configuration script")
+
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    helper_path = scripts_dir / "docker.sh"
+    shutil.copy2(ROOT / "scripts" / "docker.sh", helper_path)
+
+    for rel_path, content in (files or {}).items():
+        target = tmp_path / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    stub_docker = bin_dir / "docker"
+    stub_docker.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "${1:-}" == "compose" && "${2:-}" == "version" ]]; then\n'
+        "  exit 0\n"
+        "fi\n"
+        'printf "%s\\n" "$@"\n',
+        encoding="utf-8",
+    )
+    stub_docker.chmod(0o755)
+
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CONTRACTLENS_")}
+    clean_env["PATH"] = f"{bin_dir}:{clean_env.get('PATH', '')}"
+    if env:
+        clean_env.update(env)
+
+    return subprocess.run(
+        [bash, str(helper_path), action, *extra_args],
+        cwd=tmp_path,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _compose_files_from_stub(stdout: str) -> list[str]:
+    lines = stdout.splitlines()
+    return [Path(lines[i + 1]).name for i, tok in enumerate(lines) if tok == "-f"]
+
+
+def _env_file_from_stub(stdout: str) -> str | None:
+    lines = stdout.splitlines()
+    for i, tok in enumerate(lines):
+        if tok == "--env-file" and i + 1 < len(lines):
+            return lines[i + 1]
+    return None
+
+
+@pytest.mark.parametrize(
+    ("env", "expected_files"),
+    [
+        ({}, ["compose.yaml"]),
+        (
+            {"CONTRACTLENS_PLATFORM": "ascend", "CONTRACTLENS_PIPELINE_MODE": "single"},
+            ["compose.ascend.yaml"],
+        ),
+        (
+            {"CONTRACTLENS_PLATFORM": "ascend", "CONTRACTLENS_PIPELINE_MODE": "replicas"},
+            ["compose.ascend.yaml", "compose.replicas.ascend.yaml"],
+        ),
+        (
+            {"CONTRACTLENS_PLATFORM": "ascend", "CONTRACTLENS_PIPELINE_MODE": "colocated"},
+            [
+                "compose.ascend.yaml",
+                "compose.replicas.ascend.yaml",
+                "compose.replicas4.ascend.yaml",
+                "compose.colocated.ascend.yaml",
+            ],
+        ),
+    ],
+)
+def test_docker_helper_down_always_passes_remove_orphans(tmp_path: Path, env, expected_files):
+    result = _run_docker_helper_stub(tmp_path, "down", env=env)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "compose"
+    assert _compose_files_from_stub(result.stdout) == expected_files
+    assert lines[-2:] == ["down", "--remove-orphans"]
+
+
+def test_docker_helper_reads_platform_from_dotenv_and_dotenv_ascend(tmp_path: Path):
+    # .env with ascend + colocated (no .env.ascend)
+    case1_dir = tmp_path / "case1"
+    res1 = _run_docker_helper_stub(
+        case1_dir,
+        "down",
+        files={".env": "CONTRACTLENS_PLATFORM=ascend\nCONTRACTLENS_PIPELINE_MODE=colocated\n"},
+    )
+    assert res1.returncode == 0, res1.stderr
+    assert _compose_files_from_stub(res1.stdout) == [
+        "compose.ascend.yaml",
+        "compose.replicas.ascend.yaml",
+        "compose.replicas4.ascend.yaml",
+        "compose.colocated.ascend.yaml",
+    ]
+    assert _env_file_from_stub(res1.stdout) == str(case1_dir / ".env")
+    assert res1.stdout.splitlines()[-2:] == ["down", "--remove-orphans"]
+
+    # .env.ascend with ascend + colocated (when .env is absent)
+    case2_dir = tmp_path / "case2"
+    res2 = _run_docker_helper_stub(
+        case2_dir,
+        "down",
+        files={
+            ".env.ascend": "CONTRACTLENS_PLATFORM=ascend\nCONTRACTLENS_PIPELINE_MODE=colocated\n"
+        },
+    )
+    assert res2.returncode == 0, res2.stderr
+    assert _compose_files_from_stub(res2.stdout) == [
+        "compose.ascend.yaml",
+        "compose.replicas.ascend.yaml",
+        "compose.replicas4.ascend.yaml",
+        "compose.colocated.ascend.yaml",
+    ]
+    assert _env_file_from_stub(res2.stdout) == str(case2_dir / ".env.ascend")
+    assert res2.stdout.splitlines()[-2:] == ["down", "--remove-orphans"]
+
+    # .env with cuda takes precedence over .env.ascend
+    case3_dir = tmp_path / "case3"
+    res3 = _run_docker_helper_stub(
+        case3_dir,
+        "down",
+        files={
+            ".env": "CONTRACTLENS_PLATFORM=cuda\n",
+            ".env.ascend": "CONTRACTLENS_PLATFORM=ascend\nCONTRACTLENS_PIPELINE_MODE=colocated\n",
+        },
+    )
+    assert res3.returncode == 0, res3.stderr
+    assert _compose_files_from_stub(res3.stdout) == ["compose.yaml"]
+    assert _env_file_from_stub(res3.stdout) == str(case3_dir / ".env")
+
+    # CRLF line endings in .env.ascend
+    case4_dir = tmp_path / "case4"
+    res4 = _run_docker_helper_stub(
+        case4_dir,
+        "up",
+        files={
+            ".env.ascend": (
+                b"CONTRACTLENS_PLATFORM=ascend\r\nCONTRACTLENS_PIPELINE_MODE=colocated\r\n"
+            )
+        },
+    )
+    assert res4.returncode == 0, res4.stderr
+    assert _compose_files_from_stub(res4.stdout) == [
+        "compose.ascend.yaml",
+        "compose.replicas.ascend.yaml",
+        "compose.replicas4.ascend.yaml",
+        "compose.colocated.ascend.yaml",
+    ]
+    assert _env_file_from_stub(res4.stdout) == str(case4_dir / ".env.ascend")
+
+
+def test_docker_helper_shell_env_and_explicit_env_file_precedence(tmp_path: Path):
+    # Shell CONTRACTLENS_PLATFORM=cuda overrides .env ascend+colocated
+    case1_dir = tmp_path / "case1"
+    res1 = _run_docker_helper_stub(
+        case1_dir,
+        "down",
+        files={".env": "CONTRACTLENS_PLATFORM=ascend\nCONTRACTLENS_PIPELINE_MODE=colocated\n"},
+        env={"CONTRACTLENS_PLATFORM": "cuda"},
+    )
+    assert res1.returncode == 0, res1.stderr
+    assert _compose_files_from_stub(res1.stdout) == ["compose.yaml"]
+    assert _env_file_from_stub(res1.stdout) == str(case1_dir / ".env")
+
+    # Explicit CONTRACTLENS_ENV_FILE selects ascend
+    case2_dir = tmp_path / "case2"
+    custom_env = case2_dir / "custom.env"
+    res2 = _run_docker_helper_stub(
+        case2_dir,
+        "down",
+        files={"custom.env": "CONTRACTLENS_PLATFORM=ascend\nCONTRACTLENS_PIPELINE_MODE=replicas\n"},
+        env={"CONTRACTLENS_ENV_FILE": str(custom_env)},
+    )
+    assert res2.returncode == 0, res2.stderr
+    assert _compose_files_from_stub(res2.stdout) == [
+        "compose.ascend.yaml",
+        "compose.replicas.ascend.yaml",
+    ]
+    assert _env_file_from_stub(res2.stdout) == str(custom_env)
+
+    # Invalid platform in .env fails fast
+    case3_dir = tmp_path / "case3"
+    res3 = _run_docker_helper_stub(
+        case3_dir,
+        "config",
+        files={".env": "CONTRACTLENS_PLATFORM=rocm\n"},
+    )
+    assert res3.returncode == 2
+    assert "CONTRACTLENS_PLATFORM must be cuda or ascend" in res3.stderr
