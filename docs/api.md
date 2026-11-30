@@ -55,6 +55,26 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse" `
   -F "file=@page.png;type=image/png"
 ```
 
+### 证件子图增强
+
+三个解析入口均接受可选的布尔查询参数 `enable_id_card_ocr`。显式的 `true` 或 `false`
+覆盖 `PDF_PARSER_ID_CARD_ENABLED`，省略时沿用环境变量，默认关闭。PDF 和图像输入共用
+这条增强路径。能被增强的区域来自首轮 PaddleX 识别出的图片子图。
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_id_card_ocr=true" `
+  -F "file=@input.pdf;type=application/pdf"
+```
+
+- `IdCard` 包含 `card_side`、`fields` 和 `validation`。人像面的证件号执行 GB 11643
+  校验码校验，日期或性别不一致时以告警码返回。
+- `IdCardOffshore` 包含境外证件字段，`validation.status` 为 `unapplicable`。
+- 两种详情均包含 `id_card_id`、分类置信度和 `raw_text`。正文使用 `[身份证N]` 或
+  `[境外证件N]`，`content_references` 提供对应的目标 ID 和字符偏移。
+- 增强配置缺失、上游失败或单图超时返回 HTTP 502。分类默认 5 秒，OCR 默认 15 秒，
+  各包含重试时间，由 `PDF_PARSER_SYSTEMONE_TIMEOUT_SECONDS` 和
+  `PDF_PARSER_ID_CARD_OCR_TIMEOUT_SECONDS` 配置。整份文档达到 1200 秒时返回 HTTP 504。
+
 ## 票据识别
 
 `POST /api/v1/receipts/recognize` 接收相同的 `file` 字段。该接口为预留入口，验证上传类型后

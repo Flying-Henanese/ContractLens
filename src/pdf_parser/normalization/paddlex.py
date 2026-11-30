@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from pdf_parser.models import DocumentDetail, PageResult, Point, Position
+from pdf_parser.normalization.id_card import RecognizedIdCard, make_id_card_detail
 from pdf_parser.normalization.seal import append_seal_details, build_content
 
 LABEL_TYPE_MAP = {
@@ -21,7 +22,13 @@ LABEL_TYPE_MAP = {
 }
 
 
-def normalize_page(raw_page: dict[str, Any], page_num: int, started_at: float) -> PageResult:
+def normalize_page(
+    raw_page: dict[str, Any],
+    page_num: int,
+    started_at: float,
+    *,
+    id_cards: list[RecognizedIdCard] | None = None,
+) -> PageResult:
     pruned = raw_page.get("prunedResult") or {}
     width = _positive_int(pruned.get("width"), default=0)
     height = _positive_int(pruned.get("height"), default=0)
@@ -74,7 +81,12 @@ def normalize_page(raw_page: dict[str, Any], page_num: int, started_at: float) -
         height,
         seal_blocks,
     )
-    content, content_references = build_content(details)
+    markdown_prefix = ""
+    if id_cards:
+        if not any(detail.text.strip() for detail in details):
+            markdown_prefix = _clean_text((raw_page.get("markdown") or {}).get("text"))
+        _apply_id_cards(details, id_cards, page_num)
+    content, content_references = build_content(details, prefix=markdown_prefix)
 
     if not content:
         markdown = raw_page.get("markdown") or {}
@@ -93,6 +105,79 @@ def normalize_page(raw_page: dict[str, Any], page_num: int, started_at: float) -
         content_references=content_references,
         parse_time=round(time.perf_counter() - started_at, 3),
     )
+
+
+def _apply_id_cards(
+    details: list[DocumentDetail], cards: list[RecognizedIdCard], page_num: int
+) -> None:
+    reserved_boxes = {card.bbox for card in cards}
+    indices = {"id_card": 0, "id_card_offshore": 0}
+    inserted = False
+    for card in sorted(cards, key=lambda item: (item.bbox[1], item.bbox[0], item.bbox)):
+        indices[card.choice] += 1
+        index = indices[card.choice]
+        match = _match_picture(details, card.bbox, reserved_boxes)
+        if match is not None:
+            details[match] = make_id_card_detail(card, details[match], page_num, index)
+            continue
+        inserted = True
+        bbox = list(card.bbox)
+        slot = next(
+            (
+                position
+                for position, detail in enumerate(details)
+                if detail.type == "Seal"
+                or (
+                    detail.layout_bbox
+                    and (detail.layout_bbox[1], detail.layout_bbox[0]) > (bbox[1], bbox[0])
+                )
+            ),
+            len(details),
+        )
+        layout = DocumentDetail(
+            type="Picture",
+            layout_label="image",
+            layout_mapped_type="Picture",
+            layout_bbox=bbox,
+            position=_position(bbox),
+            layout_order=details[slot].layout_order if slot < len(details) else float(slot),
+            layout_reading_index=slot,
+        )
+        details.insert(slot, make_id_card_detail(card, layout, page_num, index))
+    if inserted:
+        for index, detail in enumerate(details):
+            detail.layout_reading_index = index
+
+
+def _match_picture(
+    details: list[DocumentDetail],
+    bbox: tuple[int, int, int, int],
+    reserved_boxes: set[tuple[int, int, int, int]],
+) -> int | None:
+    candidates = [
+        (index, tuple(detail.layout_bbox))
+        for index, detail in enumerate(details)
+        if detail.type == "Picture" and len(detail.layout_bbox) == 4
+    ]
+    exact = next((index for index, box in candidates if box == bbox), None)
+    if exact is not None:
+        return exact
+    best = max(
+        ((_iou(box, bbox), index) for index, box in candidates if box not in reserved_boxes),
+        key=lambda candidate: candidate[0],
+        default=(0.0, -1),
+    )
+    return best[1] if best[0] >= 0.8 else None
+
+
+def _iou(left: tuple[int, ...], right: tuple[int, ...]) -> float:
+    ax0, ay0, ax1, ay1 = left
+    bx0, by0, bx1, by1 = right
+    intersection = max(0, min(ax1, bx1) - max(ax0, bx0)) * max(0, min(ay1, by1) - max(ay0, by0))
+    if not intersection:
+        return 0.0
+    union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - intersection
+    return intersection / union
 
 
 def _extract_ocr_lines(ocr: dict[str, Any]) -> list[tuple[str, float | None, list[int]]]:

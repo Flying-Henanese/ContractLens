@@ -9,9 +9,10 @@
 2. 根目录 `compose.yaml` 或 `compose.ascend.yaml` 必须将 `api`、`paddleocr-vl-api` 和
    `paddleocr-vlm-server` 作为一套生命周期管理；`scripts/docker.sh` 是该整套服务唯一受支持的
    生命周期入口。
-3. 统一 Compose 中，网关只能通过 `http://paddleocr-vl-api:8080` 调用 PaddleX Pipeline，不得
-   直接调用 vLLM、宿主机端口或历史远端 IP。独立运行网关时才通过 `PDF_PARSER_ENDPOINT` 明确指定
-   可访问的 PaddleX 地址。
+3. 统一 Compose 中，首轮解析使用 `http://paddleocr-vl-api:8080`。独立运行网关时通过
+   `PDF_PARSER_ENDPOINT` 指定 PaddleX 地址。证件增强启用后，候选子图筛查使用配置的 systemone，
+   命中后的 OCR 在 Compose 中使用 `http://paddleocr-vlm-server:8118`，独立运行时使用配置的
+   vLLM 地址。证件增强的分类请求体仅在内存中处理。
 4. 根 Compose 和 overlay 负责设备映射及推理容器编排。推理模块持有 Pipeline YAML 和
    平台相关启动配置，根 Compose 通过只读挂载或服务启动参数提供这些配置，网关模块不得复制或改变它们。
 
@@ -69,5 +70,8 @@
 3. `content_references.target_id` 必须等于对应 `seal_id`。
 4. 引用偏移采用 Python 右开切片语义，必须满足 `document_content[start_offset:end_offset] == token`。
 5. 不依赖 `document_details` 数组下标建立正文引用。
+6. 证件详情使用 `IdCard` 或 `IdCardOffshore`，正文分别使用 `[身份证N]` 和 `[境外证件N]`。
+   引用的 `target_id` 等于对应的 `id_card_id`。编号按页、按类型分别生成，坐标为子图或
+   对应版面块的整页像素坐标。
 
 完整字段结构由 `src/pdf_parser/models.py` 和相关测试定义；本文件不复制 Pydantic 字段清单。

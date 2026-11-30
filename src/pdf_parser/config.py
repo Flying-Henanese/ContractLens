@@ -16,6 +16,20 @@ class Settings(BaseSettings):
     use_layout_detection: bool = True
     layout_threshold: float = Field(default=0.5, ge=0, le=1)
     trust_env: bool = False
+    id_card_enabled: bool = False
+    systemone_endpoint: str = ""
+    systemone_model: str = "vllm-sr/d3-flash"
+    systemone_threshold: float = Field(default=0.5, ge=0, le=1)
+    systemone_concurrency: int = Field(default=8, ge=1, le=32)
+    systemone_max_image_side: int = Field(default=336, ge=128, le=2000)
+    systemone_timeout_seconds: float = Field(default=5.0, gt=0)
+    id_card_min_long_side: int = Field(default=150, ge=0)
+    id_card_min_short_side: int = Field(default=80, ge=0)
+    vlm_endpoint: str = ""
+    vlm_model: str = "PaddleOCR-VL-1.6-0.9B"
+    id_card_ocr_concurrency: int = Field(default=4, ge=1, le=16)
+    id_card_ocr_timeout_seconds: float = Field(default=15.0, gt=0)
+    id_card_max_tokens: int = Field(default=512, ge=64, le=4096)
 
     @property
     def inference_url(self) -> str:

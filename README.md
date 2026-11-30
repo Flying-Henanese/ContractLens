@@ -127,6 +127,17 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 客户端默认显式启用版面检测，并使用可配置的 `layoutThreshold=0.5`。该值与 PaddleOCR-VL
 默认值及当前远端验证配置一致，是召回率与误检之间的中性起点，不代表所有文档的最优阈值。
 
+### 证件子图增强
+
+三个文档 HTTP 入口接受 `?enable_id_card_ocr=true`，CLI 支持 `--enable-id-card-ocr`
+和 `--no-enable-id-card-ocr`。显式参数优先，其次使用 `PDF_PARSER_ID_CARD_ENABLED`，
+默认关闭。开启前需配置 `PDF_PARSER_SYSTEMONE_ENDPOINT`，独立运行时还需配置
+`PDF_PARSER_VLM_ENDPOINT`。Compose 使用同栈 vLLM。
+
+命中的子图在文档结果中生成 `IdCard` 或 `IdCardOffshore` 详情及对应正文引用。分类请求体
+由网关在内存中处理。开启增强的输出包含证件 OCR 文本和结构化字段，请按业务数据权限管理结果。
+见 [HTTP 证件增强](docs/api.md#证件子图增强)。
+
 ## 输出结构
 
 ```json

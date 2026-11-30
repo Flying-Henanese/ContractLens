@@ -8,6 +8,8 @@ from typing import Any
 from pdf_parser.models import (
     ContentReference,
     DocumentDetail,
+    IdCardDetail,
+    IdCardOffshoreDetail,
     Point,
     Position,
     SealDetail,
@@ -128,11 +130,11 @@ def _append_detected_seal_details(
 
 
 def build_content(
-    details: Iterable[DocumentDetail],
+    details: Iterable[DocumentDetail], *, prefix: str = ""
 ) -> tuple[str, list[ContentReference]]:
-    parts: list[str] = []
+    parts = [prefix] if prefix else []
     references: list[ContentReference] = []
-    offset = 0
+    offset = len(prefix)
     for detail in details:
         if not detail.text:
             continue
@@ -140,20 +142,29 @@ def build_content(
             offset += 1
         detail_start = offset
         parts.append(detail.text)
-        if isinstance(detail, SealDetail):
+        if isinstance(detail, (SealDetail, IdCardDetail, IdCardOffshoreDetail)):
             token_offset = detail.text.find(detail.reference_token)
             if token_offset >= 0:
                 start = detail_start + token_offset
                 references.append(
                     ContentReference(
                         token=detail.reference_token,
-                        target_id=detail.seal_id,
+                        target_type=detail.type,
+                        target_id=detail.seal_id
+                        if isinstance(detail, SealDetail)
+                        else detail.id_card_id,
                         start_offset=start,
                         end_offset=start + len(detail.reference_token),
                     )
                 )
         offset += len(detail.text)
-    return "\n".join(parts).strip(), references
+    content = "\n".join(parts)
+    leading_whitespace = len(content) - len(content.lstrip())
+    if leading_whitespace and references:
+        for reference in references:
+            reference.start_offset -= leading_whitespace
+            reference.end_offset -= leading_whitespace
+    return content.strip(), references
 
 
 def _standalone_seal_regions(

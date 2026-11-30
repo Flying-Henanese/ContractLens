@@ -8,10 +8,16 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
 
 from pdf_parser.config import Settings
-from pdf_parser.errors import InvalidImageError, InvalidPdfError, PaddleXError
+from pdf_parser.errors import (
+    InvalidImageError,
+    InvalidPdfError,
+    PaddleXError,
+    SystemOneError,
+    VlmOcrError,
+)
 from pdf_parser.ingestion.image import detect_image_format
 from pdf_parser.models import ParseResponse
 from pdf_parser.service import parse_image, parse_pdf, parse_pdf_split, parse_pdf_whole
@@ -32,6 +38,7 @@ _IMAGE_CONTENT_TYPES_BY_SUFFIX = {
 }
 _RECEIPT_SUFFIXES = _DOCUMENT_PDF_SUFFIXES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX)
 _RECEIPT_CONTENT_TYPES = _DOCUMENT_PDF_CONTENT_TYPES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX.values())
+IdCardOcrQuery = Annotated[bool | None, Query(description="是否开启身份证与境外证件二次识别")]
 
 app = FastAPI(
     title="PDF Parser API",
@@ -49,9 +56,10 @@ app.state.receipt_timeout_seconds = RECEIPT_TIMEOUT_SECONDS
 )
 def parse_document(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
+    enable_id_card_ocr: IdCardOcrQuery = None,
 ) -> ParseResponse:
     """逐页提交 PDF，或解析单张图像。"""
-    return _parse_document(file, parse_pdf)
+    return _parse_document(file, parse_pdf, enable_id_card_ocr)
 
 
 @app.post(
@@ -61,8 +69,9 @@ def parse_document(
 )
 def parse_document_whole(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
+    enable_id_card_ocr: IdCardOcrQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_whole)
+    return _parse_document(file, parse_pdf_whole, enable_id_card_ocr)
 
 
 @app.post(
@@ -72,12 +81,15 @@ def parse_document_whole(
 )
 def parse_document_split(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
+    enable_id_card_ocr: IdCardOcrQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_split)
+    return _parse_document(file, parse_pdf_split, enable_id_card_ocr)
 
 
 def _parse_document(
-    file: UploadFile, pdf_parser: Callable[[Path, Settings], Awaitable[ParseResponse]]
+    file: UploadFile,
+    pdf_parser: Callable[[Path, Settings], Awaitable[ParseResponse]],
+    enable_id_card_ocr: bool | None = None,
 ) -> ParseResponse:
     input_kind = _validate_document_upload(file)
 
@@ -95,6 +107,8 @@ def _parse_document(
             )
 
         settings = Settings(timeout_seconds=DOCUMENT_TIMEOUT_SECONDS)
+        if enable_id_card_ocr is not None:
+            settings.id_card_enabled = enable_id_card_ocr
         parser = (
             pdf_parser(input_path, settings)
             if input_kind == "pdf"
@@ -109,7 +123,7 @@ def _parse_document(
             ) from exc
         except (InvalidPdfError, InvalidImageError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        except (PaddleXError, httpx.HTTPError) as exc:
+        except (PaddleXError, SystemOneError, VlmOcrError, httpx.HTTPError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
         except OSError as exc:
             raise HTTPException(

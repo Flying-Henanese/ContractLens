@@ -9,7 +9,8 @@
 PaddleOCR-VL 推理配置模块。根目录 Compose 会一起编排网关、PaddleX 和 vLLM；模型推理
 仍不在网关代码或网关镜像中完成。
 
-- 网关只通过 PaddleX Pipeline 协议调用推理模块，不直接调用 vLLM 或其他模型接口。
+- 网关的首轮 PDF 和图像解析只通过 PaddleX Pipeline 协议调用推理模块。启用证件增强时，
+  网关可将候选子图发给配置的 systemone，并将命中的子图发给同栈 vLLM 执行二次 OCR。
 - `paddleocr-server/` 的 VLM、多模态模型和硬件配置属于推理模块；未经用户明确要求，
   不改变其模型、镜像、设备拓扑或 Pipeline 行为。
 - 不把 HTTP、PDF 输入、归一化、服务编排和 CLI/API 逻辑混入同一模块。

@@ -68,21 +68,25 @@ def _validate_page(page: Any, page_index: int) -> int:
     _expect(isinstance(details, list), f"{path}.document_details must be a list")
     _expect(isinstance(references, list), f"{path}.content_references must be a list")
 
-    seal_ids: set[str] = set()
+    reference_targets: dict[str, tuple[str, str]] = {}
     for detail_index, detail in enumerate(details):
         detail_path = f"{path}.document_details[{detail_index}]"
         _expect(isinstance(detail, dict), f"{detail_path} must be an object")
         _validate_bbox(detail.get("layout_bbox"), width, height, f"{detail_path}.layout_bbox")
         _validate_positions(detail.get("position", []), width, height, f"{detail_path}.position")
-        if detail.get("type") != "Seal":
+        detail_type = detail.get("type")
+        if detail_type not in {"Seal", "IdCard", "IdCardOffshore"}:
             continue
 
-        seal_id = detail.get("seal_id")
+        id_field = "seal_id" if detail_type == "Seal" else "id_card_id"
+        detail_id = detail.get(id_field)
         token = detail.get("reference_token")
-        _expect(isinstance(seal_id, str) and seal_id, f"{detail_path}.seal_id is required")
-        _expect(seal_id not in seal_ids, f"duplicate seal_id: {seal_id}")
-        seal_ids.add(seal_id)
+        _expect(isinstance(detail_id, str) and detail_id, f"{detail_path}.{id_field} is required")
+        _expect(detail_id not in reference_targets, f"{detail_path}.{id_field} must be unique")
         _expect(isinstance(token, str) and token, f"{detail_path}.reference_token is required")
+        reference_targets[detail_id] = (detail_type, token)
+        if detail_type != "Seal":
+            continue
         _expect(
             detail.get("coordinate_space") == "page_pixels_top_left",
             f"{detail_path}.coordinate_space is invalid",
@@ -110,20 +114,24 @@ def _validate_page(page: Any, page_index: int) -> int:
         token = reference.get("token")
         target_id = reference.get("target_id")
         start, end = reference.get("start_offset"), reference.get("end_offset")
+        target = reference_targets.get(target_id)
+        _expect(target is not None, f"{reference_path}.target_id does not identify a page detail")
         _expect(
-            reference.get("target_type") == "Seal", f"{reference_path}.target_type must be Seal"
+            target == (reference.get("target_type"), token), f"{reference_path} target mismatch"
         )
-        _expect(target_id in seal_ids, f"{reference_path}.target_id does not identify a page seal")
         _expect(
             isinstance(start, int) and isinstance(end, int),
             f"{reference_path} offsets must be integers",
         )
         _expect(0 <= start < end <= len(content), f"{reference_path} offsets are outside content")
-        _expect(content[start:end] == token, f"{reference_path} offsets do not select {token!r}")
-        _expect(target_id not in referenced_ids, f"seal {target_id} has duplicate references")
+        _expect(content[start:end] == token, f"{reference_path} offsets do not select the token")
+        _expect(target_id not in referenced_ids, f"{reference_path} has a duplicate target")
         referenced_ids.add(target_id)
 
-    _expect(referenced_ids == seal_ids, f"{path} must reference every seal exactly once")
+    _expect(
+        referenced_ids == reference_targets.keys(),
+        f"{path} must reference every seal and ID document exactly once",
+    )
     return page_num
 
 
@@ -143,7 +151,10 @@ def validate(payload: Any) -> None:
     try:
         payload = ParseResponse.model_validate(payload).model_dump(mode="json")
     except PydanticValidationError as exc:
-        raise ContractValidationError(f"output structure is invalid: {exc}") from exc
+        error = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+        raise ContractValidationError(
+            f"output structure is invalid at {error['loc']}: {error['type']}"
+        ) from None
 
     _expect(isinstance(payload, dict), "top-level JSON must be an object")
     _expect(payload.get("code") == "success", "top-level code must be success")

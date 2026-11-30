@@ -42,6 +42,10 @@ def parse_command(
     concurrency: Annotated[
         int, typer.Option(help="并行处理页数。服务资源有限时建议保持 1。", min=1, max=16)
     ] = _DEFAULT_SETTINGS.concurrency,
+    enable_id_card_ocr: Annotated[
+        bool | None,
+        typer.Option("--enable-id-card-ocr/--no-enable-id-card-ocr", help="证件二次识别。"),
+    ] = None,
 ) -> None:
     """解析一个 PDF 并输出兼容 JSON。"""
     if input_pdf.suffix.lower() != ".pdf":
@@ -55,6 +59,8 @@ def parse_command(
         retries=retries,
         concurrency=concurrency,
     )
+    if enable_id_card_ocr is not None:
+        settings.id_card_enabled = enable_id_card_ocr
 
     def show_progress(done: int, total: int) -> None:
         typer.echo(f"已完成 {done}/{total} 页")

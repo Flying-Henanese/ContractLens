@@ -12,3 +12,11 @@ class InvalidImageError(PdfParserError):
 
 class PaddleXError(PdfParserError):
     """The remote PaddleX service returned an invalid or failed response."""
+
+
+class SystemOneError(PdfParserError):
+    """The ID document classifier could not complete the request."""
+
+
+class VlmOcrError(PdfParserError):
+    """The ID document OCR service could not complete the request."""

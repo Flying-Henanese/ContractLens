@@ -48,9 +48,61 @@ class SealDetail(DocumentDetail):
     texts: list[SealText] = Field(default_factory=list)
 
 
+class IdCardFields(BaseModel):
+    name: str | None = None
+    gender: str | None = None
+    ethnicity: str | None = None
+    birth_date: str | None = None
+    address: str | None = None
+    id_number: str | None = None
+    issuing_authority: str | None = None
+    valid_period: str | None = None
+
+
+class OffshoreIdCardFields(BaseModel):
+    name: str | None = None
+    document_number: str | None = None
+    birth_date: str | None = None
+    gender: str | None = None
+    valid_period: str | None = None
+    mrz_lines: list[str] = Field(default_factory=list)
+
+
+class IdCardValidation(BaseModel):
+    status: Literal["invalid_checksum", "incomplete", "unapplicable", "valid"]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class IdCardDetail(DocumentDetail):
+    type: Literal["IdCard"] = "IdCard"
+    layout_label: Literal["image"] = "image"
+    layout_mapped_type: Literal["IdCard"] = "IdCard"
+    id_card_id: str
+    id_card_index: int
+    reference_token: str
+    card_side: Literal["front", "back", "both", "unknown"]
+    classifier_confidence: float = Field(ge=0, le=1)
+    raw_text: str
+    fields: IdCardFields
+    validation: IdCardValidation
+
+
+class IdCardOffshoreDetail(DocumentDetail):
+    type: Literal["IdCardOffshore"] = "IdCardOffshore"
+    layout_label: Literal["image"] = "image"
+    layout_mapped_type: Literal["IdCardOffshore"] = "IdCardOffshore"
+    id_card_id: str
+    id_card_index: int
+    reference_token: str
+    classifier_confidence: float = Field(ge=0, le=1)
+    raw_text: str
+    fields: OffshoreIdCardFields
+    validation: IdCardValidation
+
+
 class ContentReference(BaseModel):
     token: str
-    target_type: Literal["Seal"] = "Seal"
+    target_type: Literal["Seal", "IdCard", "IdCardOffshore"] = "Seal"
     target_id: str
     start_offset: int
     end_offset: int
@@ -61,17 +113,23 @@ class PageResult(BaseModel):
     document_content: str
     image_width: int
     image_height: int
-    document_details: list[SealDetail | DocumentDetail] = Field(default_factory=list)
+    document_details: list[SealDetail | IdCardDetail | IdCardOffshoreDetail | DocumentDetail] = (
+        Field(default_factory=list)
+    )
     content_references: list[ContentReference] = Field(default_factory=list)
     parse_time: float
 
     @model_validator(mode="after")
-    def require_structured_seal_details(self) -> PageResult:
-        if any(
-            detail.type == "Seal" and not isinstance(detail, SealDetail)
-            for detail in self.document_details
-        ):
-            raise ValueError("type=Seal 的文档元素必须使用 SealDetail")
+    def require_structured_details(self) -> PageResult:
+        model_by_type = {
+            "Seal": SealDetail,
+            "IdCard": IdCardDetail,
+            "IdCardOffshore": IdCardOffshoreDetail,
+        }
+        for detail in self.document_details:
+            model = model_by_type.get(detail.type)
+            if model is not None and not isinstance(detail, model):
+                raise ValueError(f"type={detail.type} 的文档元素必须使用 {model.__name__}")
         return self
 
 
