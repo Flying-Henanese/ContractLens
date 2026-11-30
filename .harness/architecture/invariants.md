@@ -67,7 +67,7 @@
 
 1. 顶层兼容结构及每页必需字段不得无理由重命名或删除。
 2. 正文使用 `[印章N]`，机器关联使用稳定的 `seal_id=page-<页码>-seal-<序号>`。
-3. `content_references.target_id` 必须等于对应 `seal_id`。
+3. 印章引用的 `content_references.target_id` 必须等于对应 `seal_id`。
 4. 引用偏移采用 Python 右开切片语义，必须满足 `document_content[start_offset:end_offset] == token`。
 5. 不依赖 `document_details` 数组下标建立正文引用。
 6. 证件详情使用 `IdCard` 或 `IdCardOffshore`，正文分别使用 `[身份证N]` 和 `[境外证件N]`。

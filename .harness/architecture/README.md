@@ -57,19 +57,14 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 
 ## Compose 拓扑
 
-- `scripts/docker.sh` 从 `CONTRACTLENS_ENV_FILE`、`.env` 或（不存在 `.env` 时的）`.env.ascend`
-  读取 `CONTRACTLENS_PLATFORM`（默认 `cuda`），非空 Shell 环境变量优先；`up` 与 `down` 均传递
-  `--remove-orphans`，避免切换平台或缩减副本后遗留旧容器。未提供环境文件或未设置拓扑变量时，
-  CUDA 和 Ascend 默认回退为单 Pipeline（`CONTRACTLENS_PIPELINE_MODE=single`）。网关等待
-  `paddleocr-vl-api` 健康，Pipeline 等待 vLLM 健康。根 Compose 分别使用 `compose.yaml` 和
-  `compose.ascend.yaml`。两平台的
-  [vLLM 启动路径和设备要求](../../paddleocr-server/.harness/context/runtime-and-config.md)各自维护。
-- 对 Ascend，`scripts/docker.sh` 会从所选环境文件（`.env.ascend`、`.env` 或 `CONTRACTLENS_ENV_FILE`）读取
-  `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` 与
-  `CONTRACTLENS_COLOCATED_*` 字面拓扑参数，非空 Shell 环境变量优先级高于文件值。
-  `.env.ascend.template` 默认配置为 `CONTRACTLENS_PLATFORM=ascend` 与
-  `CONTRACTLENS_PIPELINE_MODE=colocated`；将模板复制为 `.env.ascend`（无 `.env` 时）或 `.env`
-  后可直接运行 `scripts/docker.sh` 进入四卡共卡模式，也可通过设置为 `single` 或 `replicas` 切换。
+- `scripts/docker.sh` 按 `CONTRACTLENS_PLATFORM` 选择 `compose.yaml`（CUDA）或
+  `compose.ascend.yaml`，平台值缺省时使用 CUDA。`up` 与 `down` 均传递 `--remove-orphans`。
+  详见[环境文件和平台选择规则](../../paddleocr-server/.harness/context/runtime-and-config.md#configuration-layering)。
+- CUDA 使用单 Pipeline。Ascend 的 `CONTRACTLENS_PIPELINE_MODE` 先取非空 Shell 值，再取所选
+  环境文件的值，两处均无非空值时使用 `single`。`CONTRACTLENS_PIPELINE_WORKERS` 和
+  `CONTRACTLENS_COLOCATED_*` 使用同样的取值顺序。`.env.ascend.template` 自带平台 `ascend`
+  和模式 `colocated`，可通过 `CONTRACTLENS_ENV_FILE` 选用，或复制为 `.env`（也可在无 `.env` 时
+  复制为 `.env.ascend`）。单 Pipeline 模式下网关等待 `paddleocr-vl-api`，Pipeline 等待 vLLM 健康。
 - 选择 `CONTRACTLENS_PIPELINE_MODE=replicas` 时，可通过
   `CONTRACTLENS_PIPELINE_WORKERS=2` 或 `4` 选择副本数。Overlay 将 `paddleocr-vl-api` 替换为
   Nginx，Nginx 等待所有 Pipeline worker 健康，再为请求做 `least_conn` 分发。各 worker 共享
@@ -77,8 +72,8 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 - 选择 `CONTRACTLENS_PIPELINE_MODE=colocated` 时，四个 Pipeline worker 分别挂载四张 NPU，
   各卡同时运行共享 vLLM API Server 的一个 DP rank；`scripts/docker.sh` 会校验四卡配置并
   强制导出 `VLM_DATA_PARALLEL_SIZE=4`、`VLM_DATA_PARALLEL_BACKEND=mp` 及升序排列的
-  `VLM_NPU_IDS`。Nginx 按文档请求分流，vLLM 按版面块在 rank 间分流。设备节点与 CANN
-  可见编号由启动参数映射。
+  `VLM_NPU_IDS`。Nginx 按上游 HTTP 请求分流，请求可包含单页、分段或整份 PDF。vLLM 按版面块
+  在 rank 间分流。设备节点与 CANN 可见编号由启动参数映射。
 - Ascend 的启动、设备映射、并发容量和真实解析仍需目标主机验证。见
   [推理验证清单](../../paddleocr-server/.harness/checklists/verification.md)。
 

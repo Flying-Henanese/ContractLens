@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-11-12
-updated: 2026-11-29
+updated: 2026-11-30
 scope:
   - paddleocr-server
   - compose-runtime
@@ -27,7 +27,10 @@ blocked_by: []
 
 ## 当前事实与约束
 
-- 网关只通过 PaddleX `layout-parsing` 协议调用推理模块，不直接访问 vLLM。网关已新增试验性 `/api/v1/documents/parse-whole` 与 `/api/v1/documents/parse-split` 路由用于对照，但默认 `/api/v1/documents/parse` 与 CLI 仍按页拆分、每次请求一个页面；本计划继续保持逐页粒度，不采用整份 PDF 提交。
+- 网关的首轮解析通过 PaddleX `layout-parsing`，默认 `/api/v1/documents/parse` 与 CLI 按页提交。
+  网关还提供 `/api/v1/documents/parse-whole` 与 `/api/v1/documents/parse-split` 供对照。
+  本实验使用逐页入口并显式关闭[证件增强](../../architecture/README.md#系统边界与当前数据流)，
+  网关传 `enable_id_card_ocr=false`，CLI 传 `--no-enable-id-card-ocr`，以保持 Pipeline 压测口径。
 - 此前 T4 运行环境为 Pipeline GPU 1，VLM GPU 2～5、TP=1、DP=4；这些是历史观测，实施前必须重新确认空闲设备、镜像 digest、版本和实际参数。
 - 2026-11-12 采样：40 秒、py-spy 25 Hz（包含 idle 线程），Pipeline GPU 平均 2.4%，四张 VLM GPU 平均 17.5%～20.0%；当时运行时 `SERVING_SERIAL_PIPELINE_CALLS=True`，Pipeline 主要等待识别结果，vLLM 等待队列为空。不是严格受控基准，不能据此承诺提速比例。
 - vLLM DP 主线程出现 `all_reduce` 与 dummy batch。栈驻留比例不等于通信成本或可消除的延迟，不预先判定 DP=4 是瓶颈。
@@ -135,7 +138,7 @@ api -> paddleocr-vl-api:8080（PaddleX 兼容接口 / Ray Serve）
 
 ## 验证、交付与证据位置
 
-- 修改前后运行最近的协议/容器配置测试，交付前运行 `.harness/scripts/check.ps1`。如执行主机无 PowerShell，说明原因并逐项执行同等 harness lint、Ruff format/check、离线 pytest；不能仅跑文档 lint 就声称实现验证通过。
+- 修改前后运行最近的协议/容器配置测试，交付前按 [本地交付门槛](../../workflows/change.md#验证和交付) 逐项执行 harness lint、Ruff format/check、离线 pytest；不能仅跑文档 lint 就声称实现验证通过。
 - 本地检查通过后按远端工作流部署：远端干净、分支确认、`git pull --ff-only`，验证 Compose，再用 `scripts/docker.sh` 更新整套服务。只在镜像输入变化时构建；Ray 新依赖涉及镜像输入，应构建明确版本的推理镜像。
 - 各阶段都验证网关与 PaddleX 健康端点及真实单页 smoke。真实响应仅写 `output/smoke/`，临时 PDF 放 `tmp/pdfs/`，禁止输出 Base64、完整响应或敏感正文到日志。
 - 原始逐页结果、计时和采样放 `output/smoke/<run-id>/`；可提交的脱敏结论放 `.harness/reports/benchmarks/`，列出分支/SHA、配置、版本、样本 hash、失败与未知项。

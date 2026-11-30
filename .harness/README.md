@@ -8,11 +8,11 @@
 | --- | --- | --- |
 | 定位模块或理解数据流 | [`architecture/README.md`](architecture/README.md) | `rg`、相关测试 |
 | 核对 PaddleX、vLLM 或硬件配置 | [推理模块 Harness](../paddleocr-server/.harness/README.md) | `bash scripts/docker.sh config` |
-| 修改稳定跨模块行为 | 架构说明及 [`architecture/invariants.md`](architecture/invariants.md) | `scripts/check.ps1` |
-| 实现、修复或重构 | [`workflows/change.md`](workflows/change.md) | `scripts/check.ps1` |
+| 修改稳定跨模块行为 | 架构说明及 [`architecture/invariants.md`](architecture/invariants.md) | [本地交付门槛](workflows/change.md#验证和交付) |
+| 实现、修复或重构 | [`workflows/change.md`](workflows/change.md) | [本地交付门槛](workflows/change.md#验证和交付) |
 | 代码评审 | [`workflows/review.md`](workflows/review.md) | 定向测试、`git diff` |
-| 远端协议或模型行为 | [`workflows/remote-validation.md`](workflows/remote-validation.md) 和 [`operations/remote-state.md`](operations/remote-state.md) | `scripts/smoke.ps1` |
-| 部署到 T4 并验证 | [`workflows/remote-deploy-and-smoke.md`](workflows/remote-deploy-and-smoke.md) 和 [`operations/remote-targets.md`](operations/remote-targets.md) | SSH、`scripts/smoke.ps1` |
+| 远端协议或模型行为 | [`workflows/remote-validation.md`](workflows/remote-validation.md) 和 [`operations/remote-state.md`](operations/remote-state.md) | `uv run pdf-parser`、`scripts/validate_result.py`、[证件 OCR 专项烟测](workflows/remote-validation.md#证件-ocr-专项烟测) |
+| 部署到 T4 并验证 | [`workflows/remote-deploy-and-smoke.md`](workflows/remote-deploy-and-smoke.md) 和 [`operations/remote-targets.md`](operations/remote-targets.md) | SSH、`bash scripts/docker.sh`、`uv run pdf-parser` |
 | 跨模块或多阶段任务 | [`plans/CONVENTIONS.md`](plans/CONVENTIONS.md) | `plans/active/` |
 | 查找历史决策或实验 | `plans/archive/`、`reports/` | 只读历史证据 |
 
@@ -40,12 +40,12 @@
 
 ## 最短反馈回路
 
-```powershell
-& .\.harness\scripts\bootstrap.ps1
-uv run python .harness\scripts\harness_lint.py
-& .\.harness\scripts\check.ps1
-& .\.harness\scripts\smoke.ps1 -InputPdf "resources\...\sample.pdf"
+```sh
+uv sync
+uv run python .harness/scripts/harness_lint.py
+uv run ruff format --check .
+uv run ruff check .
+uv run pytest --basetemp .pytest-tmp
 ```
 
-离线测试不得访问真实 PaddleX。真实烟测生成物只允许写入 `output/smoke/`。
-没有 PowerShell 的开发机可按 [变更流程](workflows/change.md#验证和交付)运行同等检查。
+离线测试不得访问真实 PaddleX。真实烟测按 [真实验证流程](workflows/remote-validation.md) 执行，生成物只允许写入 `output/smoke/`。

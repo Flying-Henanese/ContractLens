@@ -4,14 +4,17 @@
 
 1. 将 `PDF_PARSER_ENDPOINT` 设置为本次验证的 PaddleX 地址，运行 `uv run pdf-parser health`。
 2. 必要时读取 `/openapi.json`，从去除 Base64 的响应摘要核对 `model_settings` 和印章参数。
-3. 使用 `.harness/scripts/smoke.ps1`，输出只能写入 `output/smoke/`。脚本以 CLI 逐页解析 PDF，
-   默认每次请求超时 180 秒、并发 1。涉及 FastAPI 路由、上传或总超时时，再用真实输入调用
-   `POST /api/v1/documents/parse`，将成功响应存入同一目录并运行相同验证器。
+3. 通过 `uv run pdf-parser parse` 逐页解析 PDF，输出只能写入 `output/smoke/`，常规烟测显式传
+   `--no-enable-id-card-ocr`，默认每次请求超时 180 秒、并发 1，随后运行
+   `.harness/scripts/validate_result.py`。涉及 FastAPI 路由、上传或总超时时，
+   按被测入口选择 `POST /api/v1/documents/parse`、`/api/v1/documents/parse-whole` 或
+   `/api/v1/documents/parse-split`。常规网关烟测传 `enable_id_card_ocr=false`，将成功响应存入
+   同一目录并运行相同验证器。证件增强使用下文的专项流程。
 4. 区分冷启动和预热结果，不把单次性能数据硬编码为客户端事实。
 5. 使用 `validate_result.py` 检查严格烟测质量门槛：JSON 可解析、至少一页、正文非空、页面
-   尺寸为正、坐标在页面内且印章引用一致；另外人工或定向脚本检查页数与输入一致及表格 HTML
-   完整。该验证器有意比生产 Pydantic 模型更严格，失败表示烟测验收未通过，不等同于模型
-   结构解析必然失败。
+   尺寸为正、坐标在页面内、印章和证件引用一一对应且偏移准确，证件标记与类型和编号匹配。
+   另行核对页数与输入一致、表格 HTML 完整。该验证器有意比生产 Pydantic 模型更严格，失败表示
+   烟测验收未通过，模型仍可能接受该结构。
 6. 观测发生变化时更新 `operations/remote-state.md` 或 `operations/baselines.md`，注明日期、端点和证据。
 
 需要先部署本仓库代码到 T4 服务器时，遵循
@@ -19,3 +22,17 @@
 [`../operations/remote-targets.md`](../operations/remote-targets.md)。
 
 远端不可用时报告未验证项，不用 mock 结果替代真实集成结论。
+
+## 证件 OCR 专项烟测
+
+1. 在配置了 systemone 且默认关闭证件增强的实际网关上，用同一份含合成大陆身份证正反面和
+   境外证件的多页 PDF，分别向 `/api/v1/documents/parse-split` 提交三次 multipart `file` 请求。
+   查询参数依次省略、显式传 `enable_id_card_ocr=false`、显式传 `enable_id_card_ocr=true`。
+2. 在内存中将三份成功响应的 JSON 传给 `.harness/scripts/validate_result.py` 的 `validate(payload)`。
+   前两次核对候选区域仍为 `Picture`，页数和详情一致。开启后核对页数、两类证件的数量、
+   大陆证件的面别与预期校验状态，以及合成样本中应识别出的字段。当前 vLLM 客户端接受空白
+   字符串，归一化后可能只剩引用标记，因此结构和偏移验收之外还要检查实际提取内容。
+3. 在隔离网关中复用真实 PaddleX，将 systemone 指向可触发分类超时的测试端点，再显式开启增强。
+   验证返回 HTTP 502，且错误信息不包含证件正文、子图或 Base64。
+4. 证件烟测在内存处理输入及完整响应。运行记录注明提交、路由、开关、样本性质和通过的检查，
+   仅保留计数、状态及脱敏错误摘要。

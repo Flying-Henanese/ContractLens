@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-09-07
-updated: 2026-11-29
+updated: 2026-11-30
 scope:
   - repository-layout
   - gateway-module
@@ -31,7 +31,7 @@ deployable runtime processes:
 
 1. the gateway module exposes the stable document API;
 2. the PaddleX inference module performs document parsing; and
-3. the vLLM process remains private to the inference module.
+3. the vLLM process serves inference over the internal network.
 
 This gives callers one supported endpoint and allows the inference
 implementation to change without spreading its details into business callers.
@@ -79,20 +79,22 @@ deferred:
    and vLLM in one `up`/`down` lifecycle; and
 3. route the gateway container to `paddleocr-vl-api:8080` through Compose DNS.
 
-It does not yet move the gateway into `apps/gateway`, rename environment
-variables, extract a protocol-contract module, change PDF submission granularity,
-pin images, or restrict raw inference ports. The imported provider's existing
-host ports remain available pending target-server verification. Those deferred
-items are the later stages of this plan, not completed architecture facts.
+Later stages cover moving the gateway into `apps/gateway`, renaming environment
+variables, extracting a protocol-contract module, migrating the default PDF
+submission path, pinning images, and restricting raw inference ports. The
+currently published diagnostic ports are listed in the root architecture.
 
 The current deployment and gateway behavior are recorded in
 the [architecture](../../architecture/README.md). The current branch also has
 Ascend Nginx overlays for two or four Pipeline workers (`replicas`) as well as
-the four-NPU `colocated` mode (default in `.env.ascend.template`, read from
-`.env.ascend` by `scripts/docker.sh`), plus experimental
+the four-NPU `colocated` mode (selected by `.env.ascend.template`), plus experimental
 `/api/v1/documents/parse-whole` and `/api/v1/documents/parse-split` PDF routes
-alongside the default per-page `/api/v1/documents/parse` and CLI. The
-[Ascend implementation record](../archive/2026-11-13-ascend-pipeline-replicas.md)
+alongside the default per-page `/api/v1/documents/parse` and CLI. The three
+FastAPI parse routes use a 1200-second document deadline and PaddleX timeout.
+They and the CLI support optional ID document enhancement via the configured
+systemone service and the stack's vLLM service.
+
+The [Ascend implementation record](../archive/2026-11-13-ascend-pipeline-replicas.md)
 and [Ascend colocated record](../archive/2026-11-24-ascend-npu-colocated.md)
 cover static verification. Use `PDF_PARSER_ENDPOINT` to select a standalone
 provider. The gateway still has the historical fallback URL unless that setting
@@ -113,10 +115,10 @@ External caller
        PaddleOCR-VL model replicas and continuous batching
 ```
 
-The gateway module and inference module are independent deep modules.  Their
-only runtime seam is a versioned provider contract.  The VLM process has no
-gateway-facing interface: only the inference module knows its OpenAI-compatible
-`/v1` interface and its device topology.
+The target uses a versioned provider contract for first-pass parsing through
+PaddleX. The optional ID document enhancement also uses the configured systemone
+endpoint and the internal vLLM `/v1` interface for matching crops. The inference
+module owns the vLLM device topology.
 
 ### Repository layout
 
@@ -190,8 +192,8 @@ Compose ordering is proof of inference readiness.
 
 ### Public gateway interface
 
-`POST /api/v1/documents/parse` remains the sole supported business parse
-interface.  It continues to receive a multipart PDF or supported image and to
+`POST /api/v1/documents/parse` remains the default business parse
+interface. It continues to receive a multipart PDF or supported image and to
 return the existing `ParseResponse` JSON, including normalized page order,
 seal identifiers, references, coordinates, and fail-fast behavior.  Existing
 callers therefore need no model-specific change.
@@ -354,10 +356,10 @@ testable with a mock provider.
 
 ### Stage 4 — document-level submission
 
-Replace PDF page splitting with one provider request per complete PDF, validate
-the returned page count, and normalize in response order. Remove the obsolete
-page-concurrency configuration and documentation only after contract and real
-provider smoke results are accepted.
+Migrate the default PDF route and CLI to the existing whole-document request
+path after contract and real provider smoke results are accepted. Keep page-count
+validation and response order. Remove the page-concurrency configuration and
+documentation once its callers have migrated.
 
 Acceptance: a generated multi-page test PDF produces one provider call; a
 page-count mismatch fails the entire document; image behavior remains one call
@@ -467,6 +469,8 @@ part of rollback. There is no persistent application data migration to reverse.
 - 2026-11-29: Updated current scope with the 1200-second gateway timeout,
   experimental `/parse-whole` and `/parse-split` routes, and the Ascend
   `colocated` topology.
+- 2026-11-30: Distinguished the implemented PDF routes from the pending default
+  migration and accounted for optional ID document enhancement in the provider boundary.
 
 ## Unexpected findings
 
@@ -474,14 +478,13 @@ part of rollback. There is no persistent application data migration to reverse.
   current inference deployment. Unified Compose now resolves the host/container
   distinction through service DNS; standalone gateway use must still provide an
   explicitly reachable PaddleX endpoint.
-- The gateway currently splits PDFs despite an active, evidence-backed plan to
-  use a single whole-document provider request. The merge should complete that
-  plan at the provider seam rather than preserve it indefinitely.
+- The default gateway route and CLI still split PDFs. The whole-document route
+  is available for comparison before migrating those entry points.
 
 ## Result summary
 
-The glue-only monorepo and unified Compose implementation is complete and has
-passed one CUDA T4 startup and real-parse smoke validation. The target
+The initial monorepo and unified Compose implementation passed CUDA T4 startup
+and real-parse smoke validation. The target
 architecture remains active: provider-contract extraction, internal-only raw
-ports, liveness/readiness separation, document-level PDF submission, Ascend
+ports, liveness/readiness separation, default PDF submission migration, Ascend
 verification, and release/rollback work are not complete.

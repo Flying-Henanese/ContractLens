@@ -35,27 +35,30 @@ inference-only reference and is not a deployment entry point.
   at `3`. Check which physical device the target runtime exposes before enabling
   replicas. Changing `PIPELINE_NPU_ID` changes the worker mount only.
 - `colocated` mode uses four replica workers with a separate physical NPU per
-  worker and uses those same cards for one vLLM API Server with DP4. The root
-  lifecycle script (`scripts/docker.sh`) reads `CONTRACTLENS_PLATFORM` and literal
-  topology settings (`CONTRACTLENS_PIPELINE_MODE`, `CONTRACTLENS_PIPELINE_WORKERS`,
-  and `CONTRACTLENS_COLOCATED_*`) from `CONTRACTLENS_ENV_FILE`, `.env`, or
-  `.env.ascend` (when `.env` does not exist) when not overridden by non-empty shell
-  environment variables, and passes `--remove-orphans` on both `up` and `down`.
-  Because `../.env.ascend.template` defaults to `CONTRACTLENS_PLATFORM=ascend` and
-  `CONTRACTLENS_PIPELINE_MODE=colocated`, copying the template to `.env.ascend`
-  (with no `.env`) or `.env` launches `colocated` unless set to `single` or
-  `replicas` (without an env file or overrides, it falls back to CUDA `single`).
-  In `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID lists, exports
+  worker and uses those same cards for one vLLM API Server with DP4.
+  `scripts/docker.sh` validates the 4-NPU ID lists, exports
   per-worker device/runtime variables, forces `VLM_DATA_PARALLEL_SIZE=4` and
   `VLM_DATA_PARALLEL_BACKEND=mp`, and sorts `VLM_NPU_IDS` in ascending numeric
   order for CANN.
 
 ## Configuration layering
 
-1. The root `.env.template` or `.env.ascend.template` supplies deployment
-   parameters; `scripts/docker.sh` also reads `CONTRACTLENS_PLATFORM` and Ascend
-   topology settings from `.env` or `.env.ascend` (with shell env vars taking
-   priority).
+`scripts/docker.sh` selects the platform and environment file in this order.
+
+| Shell settings | Selected file | Platform |
+| --- | --- | --- |
+| Non-empty `CONTRACTLENS_ENV_FILE` | The specified file | Non-empty shell `CONTRACTLENS_PLATFORM`, then the selected file's value, then `cuda` |
+| `CONTRACTLENS_PLATFORM=ascend` without an explicit file | `.env.ascend` when present, otherwise `.env` if it declares `ascend`, otherwise the `.env.ascend` path | `ascend` |
+| `CONTRACTLENS_PLATFORM=cuda` without an explicit file | `.env` | `cuda` |
+| Neither setting | `.env`, or `.env.ascend` if `.env` is absent and `.env.ascend` declares a platform. If neither supplies a platform, the script uses the `.env` path. | The file's non-empty platform value, or `cuda` |
+
+1. The root `.env.template` and `.env.ascend.template` supply deployment
+   parameters. For Ascend topology settings, including the mode, worker count,
+   and colocated device lists, non-empty shell values take priority over literal
+   values in the selected file. If both sources omit the mode or supply an empty
+   value, the script selects `single`. The Ascend template declares `ascend` and
+   `colocated` and can be selected with `CONTRACTLENS_ENV_FILE`, copied to `.env`,
+   or copied to `.env.ascend` on a host without `.env`.
 2. Root Compose manages the gateway, Pipeline, and VLM in one lifecycle. The
    gateway calls `http://paddleocr-vl-api:8080`; this service runs Nginx when
    Ascend `replicas` or `colocated` mode is selected.
@@ -66,10 +69,12 @@ inference-only reference and is not a deployment entry point.
    `http://paddleocr-vlm-server:8118/v1`.
 
 `VLM_NPU_IDS` or `VLM_GPU_IDS` must contain exactly
-`VLM_DATA_PARALLEL_SIZE` devices. Pipeline and VLM use separate physical devices in
-the default and regular replica modes. For those Ascend modes, verify the full device
-mapping and DP count before starting vLLM. In colocated mode the root lifecycle script
-validates list shape and distinct IDs. Physical correspondence requires a host check.
+`VLM_DATA_PARALLEL_SIZE` devices. Assign Pipeline and VLM to separate physical devices
+on CUDA and in Ascend `single` and `replicas` modes. For those Ascend modes, verify the
+full device mapping and DP count before starting vLLM. In colocated mode the lifecycle script
+checks that each list has four IDs. The physical mount IDs and the shared vLLM runtime
+IDs must each be distinct. Pipeline runtime IDs can repeat across isolated workers,
+for example `0,0,0,0`. Verify the physical correspondence on the host.
 
 ## Operational entry
 

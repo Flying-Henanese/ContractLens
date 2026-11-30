@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-07-28
-updated: 2026-11-29
+updated: 2026-11-30
 scope:
   - ingestion
   - client
@@ -18,7 +18,7 @@ blocked_by: []
 状态：active  
 负责人：Codex  
 创建日期：2026-07-28  
-最后更新：2026-11-29 +08:00
+最后更新：2026-11-30 +08:00
 
 ## 目标与用户价值
 
@@ -35,15 +35,15 @@ blocked_by: []
   `PaddleXClient.parse_pdf_pages()` 实现。
 - 2026-07-28 对 `http://192.168.0.67:8880` 的预热实测：同一份 10 页、3.95 MB PDF 一次提交
   用时 28.627 秒并返回 10 页；10 次串行单页请求用时 46.814 秒并返回 10 页。
-- 用户明确决定以完整 PDF 一次提交为当前处理流程。远端页数上限属于部署能力，客户端将验证
-  返回页数必须与本地 PDF 页数一致。
+- 整份一次提交是本计划的目标。默认入口和 CLI 是否迁移，仍待对照验证。远端页数上限取决于
+  部署，客户端已校验每次提交的返回页数与该次提交的 PDF 页数一致。
 - 保持 `fileType=0`、`visualize=false`、禁记 Base64/正文、加密或空 PDF 的 `InvalidPdfError`，
   以及整份请求失败即失败的策略。
 - 根目录与 `resources/` 是用户数据；真实烟测结果仅写入 `output/smoke/`。
 
 ## 实施阶段
 
-- [ ] 阶段 1：将 PDF 读取、远端请求和服务编排改为整份文档路径，并保持输出页序与 fail-fast。
+- [ ] 阶段 1：验收整份提交试验入口后，将默认 PDF 入口迁移到整份文档路径，并保持输出页序与 fail-fast。
 - [ ] 阶段 2：更新离线单元测试、CLI 和烟测脚本，覆盖多页整份请求及返回页数不一致。
 - [ ] 阶段 3：同步 README、AGENTS.md 与 harness 架构文档，执行离线门槛和真实烟测。
 
@@ -59,7 +59,7 @@ blocked_by: []
 
 - 运行受影响的 client、ingestion、service、CLI 测试；多页最小 PDF 只产生一次 HTTP 调用，并
   生成顺序正确的多页输出；返回页数不一致抛出 `PaddleXError`。
-- 运行 `& .\.harness\scripts\check.ps1`。
+- 按 [本地交付门槛](../../workflows/change.md#验证和交付) 运行 harness lint、Ruff format/check 和离线 pytest。
 - 对可用远端运行一页和多页真实烟测，结果写入 `output/smoke/`，并检查输出页数、内容及印章坐标。
 
 ## 进度记录
@@ -73,6 +73,7 @@ blocked_by: []
   [多页入口实施记录](../archive/2026-11-24-multipage-endpoints.md)。
 - 2026-11-29 — 同步当前事实描述，明确 `PaddleXClient.parse_pdf_pages()` 与 `/parse-whole`、
   `/parse-split` 的已实现状态。
+- 2026-11-30 — 明确试验入口已校验返回页数，默认入口迁移仍待验收。
 
 ## 意外发现
 

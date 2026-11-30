@@ -7,7 +7,7 @@
 2. 确认目标提交已推送，记录提交 SHA。
 3. 只读检查远端：
 
-   ```powershell
+   ```sh
    ssh t4 "cd /home/mineru_dev/projects/ContractLens && pwd && git status --short --branch"
    ```
 
@@ -15,20 +15,20 @@
    或递归删除。
 5. 确认远端分支后，必须先使用 fast-forward 同步代码，再验证 Compose 配置：
 
-   ```powershell
+   ```sh
    ssh t4 "cd /home/mineru_dev/projects/ContractLens && git pull --ff-only && bash scripts/docker.sh config"
    ```
 
 6. 配置验证成功后，按变更范围更新整套服务。仅在首次启动、`pyproject.toml`、`uv.lock`、
    Dockerfile 或镜像构建参数变化时构建网关镜像：
 
-   ```powershell
+   ```sh
    ssh t4 "cd /home/mineru_dev/projects/ContractLens && bash scripts/docker.sh build"
    ```
 
    无上述镜像输入变化时不构建。无论是否构建，都用同一生命周期入口更新并检查目标拓扑的全部容器：
 
-   ```powershell
+   ```sh
    ssh t4 "cd /home/mineru_dev/projects/ContractLens && bash scripts/docker.sh up && bash scripts/docker.sh ps"
    ```
 
@@ -40,20 +40,24 @@
    `/openapi.json`，PaddleX 或代理及 worker 请求 `/health`，vLLM 请求 `/v1/models`。
    任一服务异常时，读取该服务的有限尾部日志后停止部署并报告，不得循环重启：
 
-   ```powershell
+   ```sh
    ssh t4 "docker logs --tail 200 <container>"
    ```
 
 8. 检查 `http://192.168.0.67:8888/openapi.json` 和
    `http://192.168.0.67:8880/health`。
-9. 从本地显式选择已确认的 PaddleX 宿主机端点，再运行烟测脚本。脚本通过 CLI 解析 PDF，
+9. 从本地显式选择已确认的 PaddleX 宿主机端点，通过 CLI 解析 PDF（显式关闭证件增强），
    将结果写入 `output/smoke/` 并调用 `validate_result.py`：
 
-   ```powershell
-   $env:PDF_PARSER_ENDPOINT = "http://192.168.0.67:8880"
-   & .\.harness\scripts\smoke.ps1 -InputPdf "resources\...\sample.pdf"
+   ```sh
+   PDF_PARSER_ENDPOINT="http://192.168.0.67:8880" uv run pdf-parser health
+   PDF_PARSER_ENDPOINT="http://192.168.0.67:8880" uv run pdf-parser parse \
+     resources/.../sample.pdf -o output/smoke/sample_result.json \
+     --timeout 180 --concurrency 1 --no-enable-id-card-ocr
+   uv run python .harness/scripts/validate_result.py output/smoke/sample_result.json
    ```
 
-   FastAPI 上传、路由和 HTTP 输出的验证见 [真实验证流程](remote-validation.md)。
+   FastAPI 上传、路由和 HTTP 输出的验证见 [真实验证流程](remote-validation.md)。涉及证件增强时，
+   追加[证件 OCR 专项烟测](remote-validation.md#证件-ocr-专项烟测)。
 
 日志和报告不得包含私钥、PDF Base64、Markdown 图片 Base64、完整远端响应或敏感正文。

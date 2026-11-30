@@ -13,6 +13,7 @@ REQUIRED_FIELDS = {"status", "owner", "created", "updated", "scope", "supersedes
 LINK_PATTERN = re.compile(r"(?<!!)\[[^]]+\]\(([^)]+)\)")
 HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 INLINE_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+FENCE_PATTERN = re.compile(r"^ {0,3}(?P<marker>`{3,}|~{3,})(?P<suffix>.*)$")
 
 
 def _front_matter(path: Path) -> dict[str, str]:
@@ -65,13 +66,22 @@ def _heading_anchors(path: Path, cache: dict[Path, set[str]]) -> set[str]:
         return cache[path]
     anchors: set[str] = set()
     counts: dict[str, int] = {}
-    in_fence = False
+    fence: str | None = None
     for line in path.read_text(encoding="utf-8-sig").splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
+        fence_match = FENCE_PATTERN.match(line)
+        if fence is not None:
+            if (
+                fence_match
+                and fence_match["marker"].startswith(fence)
+                and not fence_match["suffix"].strip(" \t")
+            ):
+                fence = None
             continue
-        if in_fence:
-            continue
+        if fence_match:
+            marker, suffix = fence_match.groups()
+            if marker.startswith("~") or "`" not in suffix:
+                fence = marker
+                continue
         match = HEADING_PATTERN.match(line)
         if not match:
             continue

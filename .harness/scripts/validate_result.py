@@ -86,6 +86,12 @@ def _validate_page(page: Any, page_index: int) -> int:
         _expect(isinstance(token, str) and token, f"{detail_path}.reference_token is required")
         reference_targets[detail_id] = (detail_type, token)
         if detail_type != "Seal":
+            index = detail["id_card_index"]
+            label = "身份证" if detail_type == "IdCard" else "境外证件"
+            _expect(
+                index >= 1 and token == f"[{label}{index}]",
+                f"{detail_path}.reference_token must match the ID document type and index",
+            )
             continue
         _expect(
             detail.get("coordinate_space") == "page_pixels_top_left",

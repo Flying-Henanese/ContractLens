@@ -27,8 +27,7 @@
 
 ## 验证和交付
 
-优先运行最接近改动的测试，完成后运行 `& .\.harness\scripts\check.ps1`。没有 PowerShell
-时，在仓库根目录逐项执行脚本中的同等检查：
+优先运行最接近改动的测试，完成后在仓库根目录逐项执行本地交付门槛：
 
 ```sh
 uv run python .harness/scripts/harness_lint.py

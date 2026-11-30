@@ -5,10 +5,16 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
+from pdf_parser.models import ParseResponse, ResultData
+from pdf_parser.normalization.id_card import RecognizedIdCard
+from pdf_parser.normalization.paddlex import normalize_page
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
+HARNESS_LINT_PATH = REPO_ROOT / ".harness" / "scripts" / "harness_lint.py"
 VALIDATOR_PATH = REPO_ROOT / ".harness" / "scripts" / "validate_result.py"
 
 
@@ -76,9 +82,62 @@ def _valid_payload() -> dict:
     }
 
 
+def _id_card_payload() -> dict:
+    page = normalize_page(
+        {"prunedResult": {"width": 300, "height": 300}},
+        1,
+        perf_counter(),
+        id_cards=[
+            RecognizedIdCard((5, 10, 180, 95), "id_card", 0.9, "姓名：合成样本"),
+            RecognizedIdCard((5, 100, 180, 185), "id_card_offshore", 0.9, "护照号码：SAMPLE"),
+        ],
+    )
+    return ParseResponse(data=ResultData(doc_recognize_result=[page])).model_dump(mode="json")
+
+
 def test_result_validator_reuses_models_and_accepts_cross_field_invariants():
     validator = _load_validator()
     validator.validate(_valid_payload())
+
+
+def test_result_validator_accepts_normalized_id_cards():
+    _load_validator().validate(_id_card_payload())
+
+
+@pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])
+def test_result_validator_rejects_incorrect_offshore_reference_token(token):
+    validator = _load_validator()
+    payload = _id_card_payload()
+    page = payload["data"]["doc_recognize_result"][0]
+    detail = page["document_details"][1]
+    reference = page["content_references"][1]
+    original_token = reference["token"]
+    detail["reference_token"] = reference["token"] = token
+    detail["text"] = detail["text"].replace(original_token, token)
+    page["document_content"] = page["document_content"].replace(original_token, token)
+    reference["end_offset"] = reference["start_offset"] + len(token)
+
+    with pytest.raises(
+        validator.ContractValidationError, match="match the ID document type and index"
+    ):
+        validator.validate(payload)
+
+
+@pytest.mark.parametrize(
+    ("duplicate", "message"),
+    [(False, "reference every seal and ID document"), (True, "duplicate target")],
+)
+def test_result_validator_requires_one_reference_per_id_card(duplicate, message):
+    validator = _load_validator()
+    payload = _id_card_payload()
+    references = payload["data"]["doc_recognize_result"][0]["content_references"]
+    if duplicate:
+        references.append(references[1].copy())
+    else:
+        references.pop()
+
+    with pytest.raises(validator.ContractValidationError, match=message):
+        validator.validate(payload)
 
 
 def test_result_validator_rejects_invalid_reference_offset():
@@ -101,7 +160,7 @@ def test_result_validator_rejects_invalid_model_shape():
 
 def test_harness_lint_passes_for_repository_structure():
     result = subprocess.run(
-        [sys.executable, ".harness/scripts/harness_lint.py"],
+        [sys.executable, str(HARNESS_LINT_PATH)],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -110,6 +169,43 @@ def test_harness_lint_passes_for_repository_structure():
 
     assert result.returncode == 0, result.stderr
     assert "harness validation passed" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("opening", "inner", "closing"),
+    [
+        ("~~~markdown", "```", "~~~"),
+        ("````markdown", "```", "`````"),
+        ("```markdown", "```text", "```"),
+    ],
+)
+def test_harness_lint_rejects_anchor_to_heading_inside_fence(
+    tmp_path: Path, opening: str, inner: str, closing: str
+):
+    lint_path = tmp_path / HARNESS_LINT_PATH.relative_to(REPO_ROOT)
+    lint_path.parent.mkdir(parents=True)
+    lint_path.write_bytes(HARNESS_LINT_PATH.read_bytes())
+    active_root = tmp_path / ".harness" / "plans" / "active"
+    active_root.mkdir(parents=True)
+    (active_root / "README.md").write_text("# Active Plans\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text(
+        f"{opening}\n{inner}\n## Fenced\n{inner}\n{closing}\n\n"
+        "## Visible\n\n[valid](#visible) and [invalid](#fenced)\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(lint_path)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr.splitlines() == [
+        "harness validation failed: AGENTS.md: broken local anchor '#fenced'"
+    ]
 
 
 def test_result_validator_cli(tmp_path: Path):

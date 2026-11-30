@@ -2,7 +2,7 @@
 status: active
 owner: Codex
 created: 2026-11-22
-updated: 2026-11-29
+updated: 2026-11-30
 scope:
   - ascend-runtime
   - paddleocr-server
@@ -21,7 +21,7 @@ blocked_by: []
 
 - 用户报告 A100 单 VLM 副本约 3 分钟，昇腾 910B 的 VLM DP4 近 30 分钟。共卡分支的 Pipeline 版面检测批量、前处理批量和 VLM 子图并发分别为 `24`、`32`、`64`。`codex/two-gpu-colocated-deployment` 分支分别为 `8`、`8`、`16`。跨平台比较须重新登记现场计时入口、实际配置和版本。
 - [Ascend Compose](../../../compose.ascend.yaml) 直接运行 `vllm serve`，基础配置使用 DP3。共卡分支的环境模板选择 DP4，用户报告的现场配置也是 DP4。按 [运行配置](../../../paddleocr-server/.harness/context/runtime-and-config.md#huawei-ascend) 核对模型挂载、各 rank 的实际设备，以及副本的可见编号与设备挂载。
-- 网关的默认解析入口按页发请求，FastAPI 的解析等待和 PaddleX 客户端超时配置均为 1200 秒。PaddleX 直连可提交整份 PDF，Nginx 每次分发一个完整 HTTP 请求。记录实际 URL、请求参数、并发、超时、重试和计时范围。核对 `layoutThreshold` 等请求覆盖项，避免两端识别工作量不同。见 [数据流](../../architecture/README.md)、[请求实现](../../../src/pdf_parser/clients/paddlex.py) 和 [代理配置](../../../paddleocr-server/nginx/replicas.conf.template)。
+- 网关的默认解析入口按页发请求，FastAPI 的解析等待和 PaddleX 客户端超时配置均为 1200 秒。PaddleX 直连可提交整份 PDF，Nginx 每次分发一个完整 HTTP 请求。经网关对照首轮解析时，两组均显式关闭证件增强（HTTP 查询参数 `enable_id_card_ocr=false` 或 CLI `--no-enable-id-card-ocr`）。记录实际 URL、请求参数、并发、超时、重试和计时范围。核对 `layoutThreshold` 等请求覆盖项，避免两端识别工作量不同。见 [数据流](../../architecture/README.md)、[请求实现](../../../src/pdf_parser/clients/paddlex.py) 和 [代理配置](../../../paddleocr-server/nginx/replicas.conf.template)。
 - 使用现有部署入口和测试环境。直接调用 vLLM 仅用于容器内诊断。实验中固定模型、镜像及驱动，按 [Ascend 运维指南](../../../paddleocr-server/ASCEND.md) 管理实例。测试产物写入 `output/smoke/`，临时输入和预渲染图放入 `tmp/pdfs/`。共享报告只保留页号、计数、时延、设备指标等摘要。
 
 ## 实施阶段
@@ -55,6 +55,8 @@ pidstat -t -u -w -p "$pipeline_pid" 1 60
 | PaddleX 前处理 | 在 PNG 对照中，记录方向分类、UVDoc 展平、PP-DocLayoutV3 检测、裁块/合块的耗时和每页版面块数。按实际安装版本使用性能计时或短时采样。 | VLM 多数时间空闲，PaddleX 阶段耗时高时，先定位对应阶段。单个宿主线程长期接近满载支持 CPU 串行瓶颈。Pipeline NPU 忙时优先定位 CV 模型。 |
 | VLM 单副本 | 两端都用 `TP=1, DP=1`，预热后从诊断客户端直接用相同正文块和表格块请求 vLLM，固定模型、图片像素、prompt、采样参数和生成上限。先测并发 1，再固定同一并发测批量。 | 在输入和输出 token 可比时，高首 token 延迟需要结合排队、视觉编码和 prefill 判断。每输出 token 耗时高，重点查 decode 和运行时。VLM 单块接近时，继续查前道和调度。 |
 | DP4 调度 | 在一台 910B 上，用同样的裁块负载和端到端页集对比 `DP=1` 和 `DP=4`。DP1 选 DP4 已用的一张卡。固定 Pipeline、TP、每卡预算、镜像和入口并发。对应调整 DP 和可见设备，预热后再测。 | 各 rank 持续低 `running` 且 `waiting` 低，先查供给和批量。长期只有少数 rank 产生 token，查调度和设备映射。`waiting` 持续积压且 preemption 增长，查 KV cache。DP1 持续快于 DP4 时，再检查宿主线程竞争和 DP 开销。 |
+
+昇腾的 DP1 和 DP4 两组均显式设置同一个分卡模式（`CONTRACTLENS_PIPELINE_MODE=single`，或固定 worker 数的 `replicas`），保持 Pipeline 卡和其他配置一致，只调整 `VLM_DATA_PARALLEL_SIZE` 与 `VLM_NPU_IDS`。两组均先用 `bash scripts/docker.sh config` 核对生效的 vLLM 参数和设备列表。模板默认的 `colocated` 会强制配置 DP4 并覆盖 VLM 可见设备，共卡拓扑单独做对照。
 
 PaddleX 3.7 的 Serving 在 PDFium 锁内逐页渲染。如果现场版本的导入路径一致，可在两个实际 Pipeline 容器中用下面的命令测渲染。`sample_pdf` 是宿主机上的抽样 PDF。输入传输和 Python 导入在计时范围外，命令只打印页数和耗时。
 
@@ -100,7 +102,7 @@ for run in range(4):
 | 参数 | 初值或候选 | 何时调整 |
 | --- | --- | --- |
 | `PDF_PARSER_CONCURRENCY`（CLI `--concurrency`） | 默认 `1`，先试 `2`、`4` | 网关逐页发送时观察实际重叠页数。直调 PaddleX 的实验由诊断客户端控制并发。 |
-| `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` | `single`、`replicas`（`2`/`4`）与 `colocated`（`.env.ascend.template` 默认，`scripts/docker.sh` 从 `.env.ascend` 读取） | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共卡/共用的 Pipeline NPU 和 CPU 是否出现争用。 |
+| `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` | `single`、`replicas`（`2`/`4`）与 `colocated`（`.env.ascend.template` 默认） | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共卡/共用的 Pipeline NPU 和 CPU 是否出现争用。 |
 | `PIPELINE_NPU_ID`、`VLM_NPU_IDS`、`VLM_DATA_PARALLEL_SIZE`、`CONTRACTLENS_COLOCATED_*` | 现场 DP4 对 DP1，可进一步试 DP2；`colocated` 固定 4 卡共卡 DP4 | 固定每卡预算和输入负载，核对可见实例、设备挂载和 rank 映射。`single`/`replicas` 模式使用空闲独立卡分离 Pipeline 与 VLM；`colocated` 模式 4 个 worker 与 4 个 DP rank 一一共享 4 张卡，需实测单卡 HBM 与算力争用。 |
 | `tensor-parallel-size`、`VLM_DATA_PARALLEL_BACKEND` | `1`、`mp` | 作为拓扑控制项记录。仅当现场模型或部署需求需要 TP、或后端版本限制时单独立项验证。TP 扩展须重新核对支持范围、进程和设备映射。 |
 
@@ -155,6 +157,7 @@ for run in range(4):
 - 2026-11-24 对齐当前分支的 Ascend vLLM 启动、Pipeline 批量与并发，以及 FastAPI 超时，现场数据待采集。
 - 2026-11-27 共卡分支采用 `83d23bf` 的 Pipeline 和超时参数，现场数据待采集。
 - 2026-11-29 对齐阶段 3/4 遗留基线口径（`max_concurrency: 64`、`LayoutDetection.batch_size: 24` 与 `colocated` 拓扑说明）。
+- 2026-11-30 明确 DP 对照使用固定分卡模式，共卡单独测量。记录网关首轮解析对照的证件增强开关。
 
 ## 意外发现
 

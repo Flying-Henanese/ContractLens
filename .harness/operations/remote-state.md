@@ -5,9 +5,11 @@
 ## 2026-11-30 T4 CUDA 证件 OCR 部署验证
 
 在 `/home/mineru_dev/projects/ContractLens` 保留已存在的 `tmp/pdfs/`，将工作区快进到
-`0bc5751`。使用 `CONTRACTLENS_PLATFORM=cuda bash scripts/docker.sh` 校验配置、重建
-网关镜像并更新 Compose。网关重新创建，PaddleX 和 vLLM 沿用运行中的 CUDA 容器。
-`.env` 配置本次验证的 systemone 端点，证件增强默认关闭。
+`0bc5751`。当次显式选择 CUDA，完成配置校验、网关镜像重建和 Compose 更新。对应的脚本
+子命令是 `CONTRACTLENS_PLATFORM=cuda bash scripts/docker.sh config`、
+`CONTRACTLENS_PLATFORM=cuda bash scripts/docker.sh build` 和
+`CONTRACTLENS_PLATFORM=cuda bash scripts/docker.sh up`。网关重新创建，PaddleX 和
+vLLM 沿用运行中的 CUDA 容器。`.env` 配置本次验证的 systemone 端点，证件增强默认关闭。
 
 网关 `8888/openapi.json`、PaddleX `8880/health`、vLLM `8118/v1/models` 均返回 HTTP 200，
 三容器均健康。向实际网关 `/api/v1/documents/parse-split` 提交三页合成扫描附件，未传开关
@@ -26,16 +28,33 @@
 vLLM 使用 GPU 1–4、DP=4。旧 `tmp/pdfs/` 文件保留。
 
 未附加平台环境变量运行 `bash scripts/docker.sh config` 和 `up` 后，三个预期容器均健康，
-无旧副本残留。用同一配置预演 `down --remove-orphans`，确认停机范围覆盖三个容器，服务持续运行。
+无旧副本残留。用 `docker compose --dry-run -f compose.yaml down --remove-orphans` 预演停机，
+确认停机范围覆盖三个容器，服务持续运行。
 
-`192.168.0.67` 的网关 `8888/openapi.json`、PaddleX `8880/health`、vLLM `8118/v1/models`
-均返回 HTTP 200。使用生成的一页 PDF，分别通过网关和 PaddleX CLI 实际解析。两份结果均为一页，
-识别出预期标题并通过 `validate_result.py`。结果位于本地 `output/smoke/` 的
-`t4-cuda-cc28932-gateway.json` 和 `t4-cuda-cc28932-paddlex-cli.json`。
+网关、PaddleX 和 vLLM 的三个检查端点均返回 HTTP 200。当时执行的检查如下，省略输出标签。
 
-> 注：上述 2026-11-27 T4 实机烟测记录于 `codex/ascend-pipeline-replicas`（`cc28932`）；当前分支
-> `codex/ascend-npu-colocated` 现已同样支持从 `.env`（或无 `.env` 时的 `.env.ascend`）读取
-> `CONTRACTLENS_PLATFORM`，并在 `down` 时传递 `--remove-orphans`（尚未在目标主机实机复验）。
+```bash
+curl -sS --max-time 15 --noproxy '*' --fail -o /dev/null -w '%{http_code}\n' http://192.168.0.67:8888/openapi.json
+curl -sS --max-time 15 --noproxy '*' --fail -o /dev/null -w '%{http_code}\n' http://192.168.0.67:8880/health
+curl -sS --max-time 15 --noproxy '*' --fail -o /dev/null -w '%{http_code}\n' http://192.168.0.67:8118/v1/models
+```
+
+网关和 CLI 分别解析同一份生成的一页 PDF。两份结果均为一页，识别出预期标题并通过
+`validate_result.py`。当时执行的解析命令如下，产物留在本地 `output/smoke/`。
+
+```bash
+curl -sS --max-time 180 --noproxy '*' --fail \
+  --form 'file=@tmp/pdfs/t4-cuda-compose-cc28932.pdf;type=application/pdf' \
+  --output output/smoke/t4-cuda-cc28932-gateway.json \
+  http://192.168.0.67:8888/api/v1/documents/parse
+.venv/bin/pdf-parser parse tmp/pdfs/t4-cuda-compose-cc28932.pdf \
+  --endpoint http://192.168.0.67:8880 --timeout 180 --concurrency 1 \
+  -o output/smoke/t4-cuda-cc28932-paddlex-cli.json
+```
+
+> 当时由 `cc28932` 的根 Compose 根据 `.env` 的平台值选择 CUDA。当前分支由 `scripts/docker.sh`
+> 选择平台并为 `down` 传递 `--remove-orphans`。当前选择规则见[架构说明](../architecture/README.md#compose-拓扑)，
+> 停机预演的实机证据对应 `cc28932`。
 
 ## 其他分支的历史观测（2026-11-13，T4 CUDA 副本实验）
 

@@ -8,8 +8,11 @@ ContractLens api (:8888, business API)
        -> paddleocr-vlm-server (:8118 inside Compose, vLLM DP ranks)
 ```
 
-- The root `api` validates inputs and normalizes public output. It calls only
-  `http://paddleocr-vl-api:8080` inside the Compose network.
+- The root `api` validates inputs and normalizes public output. It sends first-pass
+  parsing requests to `http://paddleocr-vl-api:8080`. When ID document enhancement
+  is enabled, the gateway classifies candidate crops through the configured systemone
+  endpoint and sends matching crops to `http://paddleocr-vlm-server:8118` for OCR.
+  See the [gateway data flow](../../../.harness/architecture/README.md#系统边界与当前数据流).
 - `paddleocr-vl-api` performs document preprocessing, PP-DocLayoutV3 analysis,
   crop preparation, request fan-out, and result assembly.
 - `paddleocr-vlm-server` exposes one OpenAI-compatible internal API and schedules

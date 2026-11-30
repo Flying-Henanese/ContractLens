@@ -33,7 +33,7 @@ PaddleOCR-VL 推理配置模块。根目录 Compose 会一起编排网关、Padd
 
 ## 3. 开发环境
 
-- Windows / PowerShell，Python `>=3.11`，依赖和虚拟环境使用 `uv`。
+- Python `>=3.11`，依赖和虚拟环境使用 `uv`。
 - 统一 Compose 中网关的 PaddleX 地址固定为 `http://paddleocr-vl-api:8080`；独立运行时
   通过 `PDF_PARSER_ENDPOINT` 明确指定可访问的服务地址。
 - 默认关闭 `httpx` 系统代理继承，避免内网请求进入 `HTTP_PROXY`。
@@ -53,16 +53,23 @@ PaddleOCR-VL 推理配置模块。根目录 Compose 会一起编排网关、Padd
 
 ## 5. 交付门槛
 
-优先运行与改动最接近的测试，交付前至少运行：
+优先运行与改动最接近的测试，交付前至少在仓库根目录运行：
 
-```powershell
-& .\.harness\scripts\check.ps1
+```sh
+uv run python .harness/scripts/harness_lint.py
+uv run ruff format --check .
+uv run ruff check .
+uv run pytest --basetemp .pytest-tmp
 ```
 
-涉及远端协议、真实响应归一化或坐标时，在服务可用的前提下追加：
+涉及远端协议、真实响应归一化或坐标时，在服务可用的前提下追加真实烟测与契约校验：
 
-```powershell
-& .\.harness\scripts\smoke.ps1 -InputPdf "resources\...\sample.pdf"
+```sh
+PDF_PARSER_ENDPOINT="http://192.168.0.67:8880" uv run pdf-parser health
+PDF_PARSER_ENDPOINT="http://192.168.0.67:8880" uv run pdf-parser parse \
+  resources/.../sample.pdf -o output/smoke/sample_result.json \
+  --timeout 180 --concurrency 1 --no-enable-id-card-ocr
+uv run python .harness/scripts/validate_result.py output/smoke/sample_result.json
 ```
 
 远端不可用时应明确报告未运行的验证，不得以模拟结果代替真实烟测。
