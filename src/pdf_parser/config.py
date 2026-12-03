@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     id_card_min_long_side: int = Field(default=150, ge=0)
     id_card_min_short_side: int = Field(default=80, ge=0)
     vlm_endpoint: str = ""
-    vlm_model: str = "PaddleOCR-VL-1.6-0.9B"
+    vlm_model: str = "PaddleOCR-VL-1.8-0.9B"
     id_card_ocr_concurrency: int = Field(default=4, ge=1, le=16)
     id_card_ocr_timeout_seconds: float = Field(default=15.0, gt=0)
     id_card_max_tokens: int = Field(default=512, ge=64, le=4096)

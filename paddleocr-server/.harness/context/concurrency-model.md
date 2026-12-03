@@ -21,7 +21,7 @@ Ascend 副本模式由 Nginx 向同一 NPU 上的 2 或 4 个 PaddleX 进程分�
 处理拆成内部队列流水线，使不同阶段可以重叠执行。详细设计见
 `../designs/2026-07-25-use-queues-pipeline.md`。
 
-CV 阶段完成 PP-DocLayoutV3 和版面框收集后，VLM 准备阶段裁剪、合并和过滤
+CV 阶段完成 PP-DocLayoutV4 和版面框收集后，VLM 准备阶段裁剪、合并和过滤
 版面块，并构造 VLM 请求。配置模板包含 `layout_prep_cpu_workers: 16`；支持该
 字段的 PaddleX 实现会以页面为任务使用 CPU 线程池，并把 worker 数限制为页面
 数与配置值中的较小者。不支持该字段的 PaddleX 版本会忽略它。因此它是运行时
@@ -38,7 +38,7 @@ CV 阶段完成 PP-DocLayoutV3 和版面框收集后，VLM 准备阶段裁剪、
 
 ### 2. 版面子任务并发
 
-PP-DocLayoutV3 将页面拆成文本、表格、公式、图片等版面区域，Pipeline 再把
+PP-DocLayoutV4 将页面拆成文本、表格、公式、图片等版面区域，Pipeline 再把
 裁剪后的子图并发提交给 VLM。
 
 `VLRecognition.genai_config.max_concurrency` 控制这一层。它是前道向后端扇出

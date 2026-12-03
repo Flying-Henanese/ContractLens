@@ -46,7 +46,7 @@ services:
       PDF_PARSER_ID_CARD_OCR_TIMEOUT_SECONDS: ${PDF_PARSER_ID_CARD_OCR_TIMEOUT_SECONDS:-15}
       PDF_PARSER_ID_CARD_MAX_TOKENS: ${PDF_PARSER_ID_CARD_MAX_TOKENS:-512}
       PDF_PARSER_VLM_ENDPOINT: http://paddleocr-vlm-server:8118
-      PDF_PARSER_VLM_MODEL: ${VLM_MODEL:-PaddleOCR-VL-1.6-0.9B}
+      PDF_PARSER_VLM_MODEL: ${VLM_MODEL:-PaddleOCR-VL-1.8-0.9B}
     read_only: true
     tmpfs:
       - /tmp:size=${PDF_PARSER_TMPFS_SIZE:-2g},mode=1777
@@ -74,7 +74,7 @@ services:
       - serve
       - /models/PaddleOCR-VL
       - --served-model-name
-      - ${VLM_MODEL:-PaddleOCR-VL-1.6-0.9B}
+      - ${VLM_MODEL:-PaddleOCR-VL-1.8-0.9B}
       - --host
       - 0.0.0.0
       - --port
@@ -127,7 +127,7 @@ services:
       - paddlex
       - --serve
       - --pipeline
-      - /opt/paddleocr-server/PaddleOCR-VL-1.6.yaml
+      - /opt/paddleocr-server/PaddleOCR-VL-1.8.yaml
       - --device
       - npu:0
       - --host

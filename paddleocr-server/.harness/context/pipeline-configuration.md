@@ -1,12 +1,12 @@
 # Pipeline Configuration
 
-本文件记录 `PaddleOCR-VL-1.6.yaml` 中对官方 PaddleOCR-VL Pipeline 所做的
+本文件记录 `PaddleOCR-VL-1.8.yaml` 中对官方 PaddleOCR-VL Pipeline 所做的
 具体配置。配置文件本身是运行时事实源；修改参数后应同步更新本文件。
 
 ## 顶层配置
 
 ```yaml
-pipeline_name: PaddleOCR-VL-1.6
+pipeline_name: PaddleOCR-VL-1.8
 batch_size: 64
 use_queues: True
 layout_prep_cpu_workers: 16
@@ -32,15 +32,20 @@ PaddleX 实现。启动目标镜像后应记录 PaddleX 版本，并通过源码
 ```yaml
 use_doc_preprocessor: True
 use_layout_detection: True
+use_layout_deform: False
 use_chart_recognition: False
 use_seal_recognition: True
 format_block_content: True
 merge_layout_blocks: True
 ```
 
-- 开启文档预处理和 PP-DocLayoutV3 版面检测。
+- 开启文档预处理和 PP-DocLayoutV4 版面检测。
 - 开启印章识别，关闭图表结构化识别。
 - 格式化版面块内容并合并相关版面块。
+- 版面形变校正默认关闭（`use_layout_deform: False`，含
+  `layout_deform_conf_thresh: 0.9`、`layout_deform_min_roll/shear/keystone: 2.0`，
+  与官方 3.8 模板默认一致）。开启需要版面权重带形变头，且会改变检测行为，
+  调整前先做样例回归。
 
 ## Markdown 忽略标签
 
@@ -58,19 +63,22 @@ aside_text
 
 这用于减少页码、页眉、页脚、脚注和旁注等内容对正文结果的干扰。
 
-## PP-DocLayoutV3
+## PP-DocLayoutV4
 
-版面检测模块使用：
+版面检测模块使用（自 2026-12 从 PP-DocLayoutV3 升级，随 PaddleOCR-VL-1.8 /
+PaddleOCR 3.8 发布）：
 
 ```yaml
 module_name: layout_detection
-model_name: PP-DocLayoutV3
+model_name: PP-DocLayoutV4
 batch_size: 24
 layout_nms: True
 layout_unclip_ratio: [1.0, 1.0]
 ```
 
-当前 25 个版面类别大多使用 `0.3` 阈值。`seal` 类别对应索引 `20`，阈值提高为
+PP-DocLayoutV4 沿用 V3 的 25 个版面类别索引顺序，`threshold` 与
+`layout_merge_bboxes_mode` 字典无需重排。当前 25 个版面类别大多使用 `0.3`
+阈值。`seal` 类别对应索引 `20`，阈值提高为
 `0.9`，用于过滤不清晰或低置信度印章区域。
 网关默认在请求中显式发送 `layoutThreshold=0.5`。实际采用的阈值以目标服务处理该请求时的参数为准。
 
@@ -87,7 +95,7 @@ layout_unclip_ratio: [1.0, 1.0]
 
 ```yaml
 module_name: vl_recognition
-model_name: PaddleOCR-VL-1.6-0.9B
+model_name: PaddleOCR-VL-1.8-0.9B
 batch_size: 4096
 genai_config:
   backend: vllm-server
@@ -119,7 +127,7 @@ DocPreprocessor:
 - 文档方向分类：`PP-LCNet_x1_0_doc_ori`，子模块批量为 `8`
 - 文档展平/畸变校正：`UVDoc`
 
-这些操作发生在 PP-DocLayoutV3 版面分析之前。
+这些操作发生在 PP-DocLayoutV4 版面分析之前。
 
 ## Serving
 

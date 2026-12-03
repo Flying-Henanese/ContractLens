@@ -1,5 +1,5 @@
 
-pipeline_name: PaddleOCR-VL-1.6
+pipeline_name: PaddleOCR-VL-1.8
 
 # Pipeline 顶层批处理上限；实际吞吐还受各子模块和队列并发限制。
 batch_size: 64
@@ -15,8 +15,15 @@ layout_prep_cpu_workers: 16
 
 # 启用方向分类、文档展平等前处理。
 use_doc_preprocessor: True
-# 启用 PP-DocLayoutV3 版面检测；关闭后不会按版面框拆分页面。
+# 启用 PP-DocLayoutV4 版面检测；关闭后不会按版面框拆分页面。
 use_layout_detection: True
+# PP-DocLayoutV4 版面形变校正：检测前估计并还原页面卷曲/倾斜（roll、剪切、梯形）。
+# 仅当版面权重带形变头时生效；默认关闭，与官方 3.8 模板一致。
+use_layout_deform: False
+layout_deform_conf_thresh: 0.9
+layout_deform_min_roll: 2.0
+layout_deform_min_shear: 2.0
+layout_deform_min_keystone: 2.0
 # 对检测到的图表区域执行图表识别。
 use_chart_recognition: False
 # 对检测到的印章区域执行印章识别。
@@ -40,11 +47,12 @@ SubModules:
   LayoutDetection:
     module_name: layout_detection
     # 前道版面检测模型，负责输出各页面的版面类别和边界框。
-    model_name: PP-DocLayoutV3
+    model_name: PP-DocLayoutV4
     model_dir: null
     # 单轮版面检测批量；过大可能增加 Pipeline GPU/NPU 显存占用。
     batch_size: 24
-    # 各版面类别的置信度阈值；索引 20 为 seal，使用更高阈值过滤模糊印章。
+    # 各版面类别的置信度阈值；PP-DocLayoutV4 与 V3 的类别索引顺序一致，
+    # 索引 20 为 seal，使用更高阈值过滤模糊印章。
     threshold:
       0: 0.3
       1: 0.3
@@ -104,7 +112,7 @@ SubModules:
       24: "union" # vision_footnote
   VLRecognition:
     module_name: vl_recognition
-    model_name: PaddleOCR-VL-1.6-0.9B
+    model_name: PaddleOCR-VL-1.8-0.9B
     model_dir: null
     # VLM 模块的内部批处理上限，不代表同时发出 4096 个 HTTP 请求。
     batch_size: 4096

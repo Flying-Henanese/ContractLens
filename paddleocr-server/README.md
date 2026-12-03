@@ -12,7 +12,7 @@ omit the gateway and can conflict with the root services and ports.
 For the current Ascend production workflow and verification status, see
 [`ASCEND.md`](ASCEND.md) and [`../docs/container-deployment.md`](../docs/container-deployment.md).
 
-一个 PaddleOCR-VL-1.6 服务化部署示例：使用单个 PP-DocLayoutV3 Pipeline 完成版面分析，再将裁剪后的版面子图并发发送给多个 vLLM 数据并行副本。
+一个 PaddleOCR-VL-1.8 服务化部署示例：使用单个 PP-DocLayoutV4 Pipeline 完成版面分析，再将裁剪后的版面子图并发发送给多个 vLLM 数据并行副本。
 
 ## 推理模块内部链路
 
@@ -25,7 +25,7 @@ POST /layout-parsing（PaddleX，Compose 内部）
         v
 PaddleOCR-VL Pipeline                         物理 GPU 4
   - 文档预处理
-  - PP-DocLayoutV3
+  - PP-DocLayoutV4
   - 裁剪和结果重组
         |
         | 多个并发的子图请求（max_concurrency）
@@ -35,7 +35,7 @@ vLLM OpenAI-compatible API                   端口 8118
   - Data Parallel rank 1 / 完整 VLM 副本      物理 GPU 6
 ```
 
-Pipeline 只配置一个 `server_url`。vLLM 在该 URL 后面启动多个 `PaddleOCR-VL-1.6-0.9B` 副本并负责请求调度，不需要额外的反向代理或 Ray Serve。
+Pipeline 只配置一个 `server_url`。vLLM 在该 URL 后面启动多个 `PaddleOCR-VL-1.8-0.9B` 副本并负责请求调度，不需要额外的反向代理或 Ray Serve。
 
 ## 关键配置
 
@@ -51,7 +51,7 @@ data-parallel-backend: mp
 - `data-parallel-size: 2`：启动两个完整模型副本。
 - `data-parallel-backend: mp`：在单机上使用多进程管理副本。
 
-`PaddleOCR-VL-1.6.yaml` 中的 `VLRecognition.genai_config.max_concurrency` 控制 Pipeline 同时提交多少个版面子图。它和 vLLM 的 `max-num-seqs`、副本数需要一起压测。
+`PaddleOCR-VL-1.8.yaml` 中的 `VLRecognition.genai_config.max_concurrency` 控制 Pipeline 同时提交多少个版面子图。它和 vLLM 的 `max-num-seqs`、副本数需要一起压测。
 
 ## 历史推理模块 Compose 参考（非 ContractLens 部署入口）
 
@@ -112,7 +112,7 @@ watch -n 1 nvidia-smi
 
 ## 性能边界
 
-数据并行只加速 VLM 识别阶段。当文档版面元素很少、PP-DocLayoutV3 成为瓶颈，或者外层 `paddlex --serve` 串行处理请求时，增加 VLM 副本不会线性提升端到端速度。应以 `scripts/benchmark.py` 的单副本/双副本对照结果判断实际收益。
+数据并行只加速 VLM 识别阶段。当文档版面元素很少、PP-DocLayoutV4 成为瓶颈，或者外层 `paddlex --serve` 串行处理请求时，增加 VLM 副本不会线性提升端到端速度。应以 `scripts/benchmark.py` 的单副本/双副本对照结果判断实际收益。
 
 ## 其他文件
 

@@ -65,7 +65,7 @@ inference-only reference and is not a deployment entry point.
 3. Root Compose mounts this directory read-only at `/opt/paddleocr-server` in
    the inference containers. PaddleX reads its Pipeline YAML there, and the CUDA
    VLM entrypoint reads its configuration template there.
-4. `PaddleOCR-VL-1.6.yaml` configures Pipeline behavior and reaches vLLM at
+4. `PaddleOCR-VL-1.8.yaml` configures Pipeline behavior and reaches vLLM at
    `http://paddleocr-vlm-server:8118/v1`.
 
 `VLM_NPU_IDS` or `VLM_GPU_IDS` must contain exactly

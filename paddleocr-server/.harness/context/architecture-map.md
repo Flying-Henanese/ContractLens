@@ -13,7 +13,7 @@ ContractLens api (:8888, business API)
   is enabled, the gateway classifies candidate crops through the configured systemone
   endpoint and sends matching crops to `http://paddleocr-vlm-server:8118` for OCR.
   See the [gateway data flow](../../../.harness/architecture/README.md#系统边界与当前数据流).
-- `paddleocr-vl-api` performs document preprocessing, PP-DocLayoutV3 analysis,
+- `paddleocr-vl-api` performs document preprocessing, PP-DocLayoutV4 analysis,
   crop preparation, request fan-out, and result assembly.
 - `paddleocr-vlm-server` exposes one OpenAI-compatible internal API and schedules
   complete PaddleOCR-VL model instances through data parallelism.
@@ -26,9 +26,9 @@ for Nginx health. The root lifecycle helper manages all services selected by the
 
 ## Inference-module boundary
 
-This module owns `PaddleOCR-VL-1.6.yaml`, the CUDA VLM configuration template,
+This module owns `PaddleOCR-VL-1.8.yaml`, the CUDA VLM configuration template,
 and the inference startup scripts. Root Compose mounts the complete directory read-only at
-`/opt/paddleocr-server` in Pipeline and vLLM containers. `PaddleOCR-VL-1.6.yaml` keeps
+`/opt/paddleocr-server` in Pipeline and vLLM containers. `PaddleOCR-VL-1.8.yaml` keeps
 the VLM URL at `http://paddleocr-vlm-server:8118/v1`.
 
 The local `compose.yaml` omits the gateway and is retained only as a

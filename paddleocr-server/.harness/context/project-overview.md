@@ -22,8 +22,8 @@ host launcher to operate the product.
 ## Inference capabilities
 
 - PaddleX `layout-parsing` receives documents from the gateway.
-- PP-DocLayoutV3 performs preprocessing and layout analysis.
-- The Pipeline fans layout crops out to PaddleOCR-VL-1.6-0.9B vLLM ranks.
+- PP-DocLayoutV4 performs preprocessing and layout analysis.
+- The Pipeline fans layout crops out to PaddleOCR-VL-1.8-0.9B vLLM ranks.
 - One vLLM API Server schedules data-parallel ranks; the Pipeline uses one internal
   service URL rather than manually managed model endpoints.
 - CUDA and Ascend image, device and driver requirements remain module-owned.
@@ -31,7 +31,7 @@ host launcher to operate the product.
 ## Important files
 
 - `../compose.yaml`, `../compose.ascend.yaml`: supported production orchestration.
-- `PaddleOCR-VL-1.6.yaml`: Pipeline topology and features.
+- `PaddleOCR-VL-1.8.yaml`: Pipeline topology and features.
 - `vllm_config.yaml`, `docker/vlm-entrypoint.sh`: CUDA vLLM runtime template and
   startup script with a device-count check.
 - `../compose.ascend.yaml`: starts Ascend vLLM directly with model mount and CLI flags.

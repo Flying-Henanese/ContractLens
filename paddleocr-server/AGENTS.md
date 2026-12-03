@@ -81,7 +81,7 @@ user direction.
   generation from `vllm_config.yaml`.
 - `docker/pipeline-replicas-entrypoint-ascend.sh`, `nginx/replicas.conf.template`:
   Ascend worker startup and Nginx proxy template used by replica/colocated overlays.
-- `PaddleOCR-VL-1.6.yaml`: Pipeline configuration. Its Compose VLM URL must remain
+- `PaddleOCR-VL-1.8.yaml`: Pipeline configuration. Its Compose VLM URL must remain
   `http://paddleocr-vlm-server:8118/v1`.
 - `vllm_config.yaml`: CUDA vLLM template; `docker/vlm-entrypoint.sh` generates a
   temporary copy rather than modifying this file.

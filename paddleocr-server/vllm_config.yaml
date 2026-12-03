@@ -1,6 +1,6 @@
 # vllm_config.yaml
 #
-# PaddleOCR-VL-1.6 的 vLLM 后端配置。
+# PaddleOCR-VL-1.8 的 vLLM 后端配置。
 # 此文件只配置 vLLM 推理引擎，不包含版面检测或完整 OCR 流水线配置。
 
 # 每个完整模型实例使用 1 张可见 GPU/NPU，不在单实例内部切分模型。
@@ -12,7 +12,7 @@ data-parallel-size: 2
 # 单机多设备使用原生多进程管理数据并行实例，不需要 Ray 或 Ray Serve。
 data-parallel-backend: mp
 
-# 每个实例可使用的显存/HBM 比例；VLM 设备与 PP-DocLayoutV3 设备应分离。
+# 每个实例可使用的显存/HBM 比例；VLM 设备与 PP-DocLayoutV4 设备应分离。
 gpu-memory-utilization: 0.8
 
 # 每个数据并行模型实例同时调度的最大序列数。

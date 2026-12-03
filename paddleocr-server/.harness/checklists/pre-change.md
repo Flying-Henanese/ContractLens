@@ -11,7 +11,7 @@
 - 涉及昇腾时核对根 `../docs/container-deployment.md`、`../compose.ascend.yaml`
   和 `../.env.ascend.template`。
 - 涉及 VLM 时核对[平台启动方式](../context/runtime-and-config.md)、有效参数和环境变量。
-- 涉及 Pipeline 时检查 `PaddleOCR-VL-1.6.yaml` 与实际 VLM 地址。
+- 涉及 Pipeline 时检查 `PaddleOCR-VL-1.8.yaml` 与实际 VLM 地址。
 - 涉及并发、吞吐或扩容时先阅读 `context/concurrency-model.md`。
 - 确认设备列表数量与数据并行模型实例数一致。CUDA 入口在启动时复核数量；根 Ascend
   直接启动 vLLM，预检时核对 `ASCEND_RT_VISIBLE_DEVICES`、副本设备挂载和 DP 参数。

@@ -6,5 +6,5 @@ if [[ ! "${LIMIT}" =~ ^[1-9][0-9]*$ ]]; then
     exit 2
 fi
 sed "s/max_concurrency: 16/max_concurrency: ${LIMIT}/" \
-    /opt/paddleocr-server/PaddleOCR-VL-1.6.yaml > /tmp/pipeline-replicas.yaml
+    /opt/paddleocr-server/PaddleOCR-VL-1.8.yaml > /tmp/pipeline-replicas.yaml
 exec paddlex --serve --pipeline /tmp/pipeline-replicas.yaml --device npu:0 --host 0.0.0.0 --port 8080
