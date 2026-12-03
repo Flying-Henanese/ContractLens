@@ -114,7 +114,7 @@ services:
       start_period: ${STARTUP_TIMEOUT:-900}s
 
   paddleocr-vl-api:
-    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${ASCEND_API_IMAGE_TAG:-latest-huawei-npu}
+    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${ASCEND_API_IMAGE_TAG:-paddleocr3.8-huawei-npu}
     user: root
     init: true
     privileged: true

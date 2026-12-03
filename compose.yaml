@@ -67,7 +67,7 @@ services:
         condition: service_healthy
 
   paddleocr-vlm-server:
-    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-genai-vllm-server:${VLM_IMAGE_TAG:-latest-nvidia-gpu}
+    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-genai-vllm-server:${VLM_IMAGE_TAG:-paddleocr3.8-nvidia-gpu-vllm0.19.0}
     # 与 PaddleOCR 官方 Compose 保持一致，避免模型缓存和设备权限问题。
     user: root
     init: true
@@ -107,7 +107,7 @@ services:
       start_period: ${STARTUP_TIMEOUT:-900}s
 
   paddleocr-vl-api:
-    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${API_IMAGE_TAG:-latest-nvidia-gpu}
+    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${API_IMAGE_TAG:-paddleocr3.8-nvidia-gpu}
     user: root
     init: true
     depends_on:

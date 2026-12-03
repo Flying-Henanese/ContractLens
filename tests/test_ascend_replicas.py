@@ -50,7 +50,7 @@ def test_resolved_ascend_replicas(workers):
     assert services["api"]["environment"]["PDF_PARSER_ENDPOINT"] == "http://paddleocr-vl-api:8080"
     for index in range(1, workers + 1):
         worker = services[f"pipeline-{index}"]
-        assert "latest-huawei-npu" in worker["image"]
+        assert "paddleocr3.8-huawei-npu" in worker["image"]
         assert "CUDA_VISIBLE_DEVICES" not in worker["environment"]
         assert not worker.get("ports")
         assert worker["environment"]["ASCEND_RT_VISIBLE_DEVICES"] == "3"

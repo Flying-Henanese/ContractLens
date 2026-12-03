@@ -20,9 +20,13 @@ layout_prep_cpu_workers: 16
   以页面为任务并行完成过滤、裁剪、合并和 VLM 输入构造，实际 worker 数不超过
   当前页面数；不支持该字段的版本会忽略它。
 
-本仓库的 CUDA 与昇腾镜像使用 `latest-*` 标签，无法仅从仓库锁定其中的
-PaddleX 实现。启动目标镜像后应记录 PaddleX 版本，并通过源码、日志或性能指标
-确认 `layout_prep_cpu_workers` 是否生效。不要把 YAML 中存在该字段作为生效证据。
+本仓库的 Compose 默认镜像 tag 已固定为 PaddleOCR 3.8 系列
+（昇腾 `paddleocr3.8-huawei-npu`，CUDA `paddleocr3.8-nvidia-gpu` 与
+`paddleocr3.8-nvidia-gpu-vllm0.19.0`），对应 PaddleOCR-VL-1.8 / PP-DocLayoutV4；
+旧的 `latest-*` tag 不再作为默认值，已拉取的旧镜像保留在服务器上可用于回退。
+镜像内 PaddleX 版本由 tag 锁定，但启动后仍建议记录实际版本，并通过源码、
+日志或性能指标确认 `layout_prep_cpu_workers` 是否生效。不要把 YAML 中存在
+该字段作为生效证据。
 
 队列行为、多个 worker 的并发以及共卡时的 HBM 影响见
 [流水线设计](../designs/2026-07-25-use-queues-pipeline.md)。
