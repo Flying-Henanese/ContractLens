@@ -104,6 +104,25 @@ def test_result_validator_accepts_normalized_id_cards():
     _load_validator().validate(_id_card_payload())
 
 
+def test_result_validator_accepts_page_ocr_when_layout_text_is_empty():
+    validator = _load_validator()
+    payload = _valid_payload()
+    page = payload["data"]["doc_recognize_result"][0]
+    page.update(
+        document_content="",
+        document_details=[],
+        content_references=[],
+        page_labels=["certificate"],
+        page_ocr_contents=[{"type": "text", "source": "ocr", "text": "合成证书"}],
+    )
+
+    validator.validate(payload)
+
+    page["page_ocr_contents"] = []
+    with pytest.raises(validator.ContractValidationError, match="must be non-empty"):
+        validator.validate(payload)
+
+
 @pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])
 def test_result_validator_rejects_incorrect_offshore_reference_token(token):
     validator = _load_validator()

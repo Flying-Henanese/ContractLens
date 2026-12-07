@@ -82,7 +82,7 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_id_c
 须同时配置 `PDF_PARSER_SYSTEMONE_ENDPOINT` 和 `PDF_PARSER_VLM_ENDPOINT`。图像按第 1 页
 处理，多帧 TIFF 使用首帧。两个证件增强开关可以同时开启。
 
-开启后，每页在 `PageResult` 中新增与 `document_details` 平级的字段：
+开启后，每页在 `PageResult` 中返回两个与 `document_details` 平级的字段。
 
 | 字段 | 值 |
 | --- | --- |

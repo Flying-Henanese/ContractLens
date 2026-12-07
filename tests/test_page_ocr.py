@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 from io import BytesIO
+from threading import Event
 
 import httpx
 import pytest
@@ -300,6 +301,55 @@ def test_image_ocr_normalizes_exif_and_alpha():
     page = response.json()["data"]["doc_recognize_result"][0]
     assert page["page_num"] == 1
     assert page["page_ocr_contents"] == page["page_labels"] == []
+
+
+@respx.mock
+def test_page_ocr_uses_first_frame_of_16_bit_tiff():
+    im = Image.new("I;16", (200, 140), 32768)
+    second = Image.new("I;16", (200, 140), 65535)
+    data = BytesIO()
+    im.save(data, "TIFF", save_all=True, append_images=[second])
+
+    def classify(request):
+        url = json.loads(request.content)["images"][0]
+        with Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))) as jpeg:
+            assert jpeg.mode == "RGB"
+            assert jpeg.getpixel((40, 40)) == (127, 127, 127)
+        return _classifier_response("no", "no")
+
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    response = TestClient(app).post(
+        "/api/v1/documents/parse?enable_page_ocr=true",
+        files={"file": ("sample.tiff", data.getvalue(), "image/tiff")},
+    )
+    assert response.status_code == 200
+
+
+@respx.mock
+def test_waits_for_in_flight_renderer_before_removing_upload(monkeypatch):
+    render_started, layout_failed = Event(), Event()
+    observed = []
+    preview = BytesIO()
+    Image.new("RGB", (120, 120), "white").save(preview, "JPEG")
+
+    def render(path, *_args, **_kwargs):
+        render_started.set()
+        assert layout_failed.wait(2)
+        observed.append(path.exists())
+        return preview.getvalue()
+
+    async def layout(_request):
+        assert await asyncio.to_thread(render_started.wait, 2)
+        layout_failed.set()
+        return httpx.Response(502, json={"errorCode": 123})
+
+    monkeypatch.setattr("pdf_parser.page_ocr.render_pdf_page", render)
+    respx.post(_LAYOUT).mock(side_effect=layout)
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "no"))
+    response = _post("parse", _pdf(1))
+    assert response.status_code == 502
+    assert observed == [True]
 
 
 @respx.mock
