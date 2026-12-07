@@ -28,6 +28,10 @@ PDF 的 HTTP 提交粒度由路由决定。`/api/v1/documents/parse` 和 CLI 采
 交给同栈 vLLM 的 OCR 接口。每份文档共享连接池和两路并发限额。证件详情在页面归一化阶段
 进入正文和引用，增强调用失败时整份解析失败。
 
+三个文档 HTTP 入口可启用页级 OCR。网关将完整页渲染为有界 JPEG，交给 systemone
+分类，同时运行现有解析支路。每个命中页经同栈 vLLM 整页 OCR 后，编排层按原页码将
+页标签和文本合并到 `PageResult`。两个增强开关启用时叠加执行。
+
 `PDF_PARSER_PORT`、`API_PORT` 分别控制宿主机的业务网关和 PaddleX 端口，默认 `8888` 和
 `8880`。CUDA 另发布 vLLM 诊断端口 `VLM_PORT`（默认 `8118`），Ascend 的 `8118` 只在
 Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只读挂载到
@@ -94,6 +98,7 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 | 标签、阅读顺序和分阶段 OCR/Markdown 回退 | `src/pdf_parser/normalization/paddlex.py` | `tests/test_normalization.py` |
 | 印章逐项绑定、坐标、编号和引用 | `src/pdf_parser/normalization/seal.py` | `tests/test_normalization.py` |
 | 证件子图处理、systemone 分类和 vLLM 二次 OCR | `src/pdf_parser/id_card_ocr.py`、`src/pdf_parser/clients/systemone.py`、`src/pdf_parser/clients/vlm.py` | `tests/test_id_card_ocr.py` |
+| 整页渲染、页级分类与 OCR 编排 | `src/pdf_parser/ingestion/`、`src/pdf_parser/page_ocr.py`、`src/pdf_parser/service.py` | `tests/test_page_ocr.py` |
 | 证件字段提取、校验及详情生成 | `src/pdf_parser/normalization/id_card.py` | `tests/test_id_card_normalization.py` |
 | 跨页表格候选检测 | `src/pdf_parser/cross_page_tables.py` | `tests/test_cross_page_tables.py` |
 | 最终 JSON 类型和字段 | `src/pdf_parser/models.py` | 归一化、服务和 harness 验证测试 |

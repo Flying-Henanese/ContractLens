@@ -75,6 +75,29 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_id_c
   各包含重试时间，由 `PDF_PARSER_SYSTEMONE_TIMEOUT_SECONDS` 和
   `PDF_PARSER_ID_CARD_OCR_TIMEOUT_SECONDS` 配置。整份文档达到 1200 秒时返回 HTTP 504。
 
+### 页级证件标记与整页 OCR
+
+在 `parse`、`parse-whole` 或 `parse-split` 上通过查询参数 `enable_page_ocr` 启用。
+缺省使用 `PDF_PARSER_PAGE_OCR_ENABLED`（默认 `false`），显式布尔值优先。独立运行时
+须同时配置 `PDF_PARSER_SYSTEMONE_ENDPOINT` 和 `PDF_PARSER_VLM_ENDPOINT`。图像按第 1 页
+处理，多帧 TIFF 使用首帧。两个证件增强开关可以同时开启。
+
+开启后，每页在 `PageResult` 中新增与 `document_details` 平级的字段：
+
+| 字段 | 值 |
+| --- | --- |
+| `page_labels` | `id_card`（实体身份证件）、`electronic_credential`（电子身份证明）、`certificate`（证书或执照）组成的字符串列表 |
+| `page_ocr_contents` | 命中页有一项 `{"type":"text","source":"ocr","text":"…"}`。OCR 文本保留换行及模型可能输出的表格标记 |
+
+同页多个标签只触发一次逻辑 OCR 调用。未命中页的两个列表均为空。命中页返回合法空白
+文本时，保留标签并返回空 OCR 列表，同时记录脱敏告警。关闭时省略两个新字段。
+`parse_time` 沿用常规解析计时，含启用的子图增强耗时。
+
+默认以 180 DPI 渲染 PDF，分类图长边上限为 1536 像素，OCR 图长边上限为 2048 像素。
+阈值、输入尺寸、各阶段并发、超时和整页 OCR 重试上限通过 `PDF_PARSER_PAGE_OCR_*`
+配置。页级配置缺失、上游协议错误和调用失败返回 HTTP 502。输入或渲染失败返回 HTTP 400。
+文档耗尽 1200 秒处理预算时返回 HTTP 504。
+
 ## 票据识别
 
 `POST /api/v1/receipts/recognize` 接收相同的 `file` 字段。该接口为预留入口，验证上传类型后

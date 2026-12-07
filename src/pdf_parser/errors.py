@@ -13,6 +13,10 @@ class InvalidImageError(PdfParserError):
 class PaddleXError(PdfParserError):
     """The remote PaddleX service returned an invalid or failed response."""
 
+    def __init__(self, message: str, *, safe_message: str | None = None) -> None:
+        super().__init__(message)
+        self.safe_message = message if safe_message is None else safe_message
+
 
 class SystemOneError(PdfParserError):
     """The ID document classifier could not complete the request."""

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from itertools import islice
 from pathlib import Path
@@ -12,12 +13,13 @@ import httpx
 from pdf_parser._async import gather_cancel_on_failure
 from pdf_parser.clients.paddlex import PaddleXClient
 from pdf_parser.config import Settings
-from pdf_parser.errors import InvalidImageError
+from pdf_parser.errors import InvalidImageError, PaddleXError
 from pdf_parser.id_card_ocr import IdCardEnhancer
 from pdf_parser.ingestion.image import detect_image_format
 from pdf_parser.ingestion.pdf import PdfPart, count_pdf_pages, iter_pdf_pages, read_pdf_parts
 from pdf_parser.models import PageResult, ParseResponse, ResultData
 from pdf_parser.normalization.paddlex import normalize_page
+from pdf_parser.page_ocr import PageOcrEnhancer
 
 ProgressCallback = Callable[[int, int], None]
 
@@ -25,6 +27,37 @@ ProgressCallback = Callable[[int, int], None]
 class PageClient(Protocol):
     async def parse_pdf_page(self, page_pdf: bytes, page_num: int) -> dict[str, Any]: ...
     async def parse_image(self, image: bytes) -> dict[str, Any]: ...
+
+
+async def parse_with_page_ocr(
+    path: Path,
+    settings: Settings,
+    parse_document: Callable[[], Awaitable[ParseResponse]],
+    *,
+    is_image: bool,
+) -> ParseResponse:
+    async def parse_layout() -> ParseResponse:
+        try:
+            return await parse_document()
+        except PaddleXError as exc:
+            raise PaddleXError(exc.safe_message) from None
+
+    async with httpx.AsyncClient(trust_env=settings.trust_env) as client:
+        enhancer = PageOcrEnhancer(settings, client)
+        layout = asyncio.create_task(parse_layout())
+        page_ocr = asyncio.create_task(enhancer.recognize_document(path, is_image=is_image))
+        await gather_cancel_on_failure(layout, page_ocr)
+
+    response = layout.result()
+    pages = response.data.doc_recognize_result
+    extracted = page_ocr.result()
+    if len(extracted) != len(pages) or extracted.keys() != {page.page_num for page in pages}:
+        raise PaddleXError("常规版面解析与页级 OCR 的页码不一致")
+    for page in pages:
+        result = extracted[page.page_num]
+        page.page_labels = result.labels
+        page.page_ocr_contents = result.contents
+    return response
 
 
 async def parse_pdf(

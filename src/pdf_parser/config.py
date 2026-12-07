@@ -30,6 +30,20 @@ class Settings(BaseSettings):
     id_card_ocr_concurrency: int = Field(default=4, ge=1, le=16)
     id_card_ocr_timeout_seconds: float = Field(default=15.0, gt=0)
     id_card_max_tokens: int = Field(default=512, ge=64, le=4096)
+    page_ocr_enabled: bool = False
+    page_ocr_render_dpi: int = Field(default=180, ge=72, le=300)
+    page_ocr_render_concurrency: int = Field(default=2, ge=1, le=8)
+    page_ocr_classification_max_image_side: int = Field(default=1536, ge=256, le=4096)
+    page_ocr_classification_concurrency: int = Field(default=4, ge=1, le=16)
+    page_ocr_classification_timeout_seconds: float = Field(default=10.0, gt=0)
+    page_ocr_identity_threshold: float = Field(default=0.75, ge=0, le=1)
+    page_ocr_electronic_threshold: float = Field(default=0.60, ge=0, le=1)
+    page_ocr_certificate_threshold: float = Field(default=0.80, ge=0, le=1)
+    page_ocr_max_image_side: int = Field(default=2048, ge=256, le=4096)
+    page_ocr_concurrency: int = Field(default=2, ge=1, le=16)
+    page_ocr_timeout_seconds: float = Field(default=100, gt=0)
+    page_ocr_retries: int = Field(default=1, ge=0, le=3)
+    page_ocr_max_tokens: int = Field(default=4096, ge=64, le=8192)
 
     @property
     def inference_url(self) -> str:

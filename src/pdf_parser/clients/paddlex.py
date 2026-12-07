@@ -76,17 +76,19 @@ class PaddleXClient:
                 with attempt:
                     response = await self._client.post(self.settings.inference_url, json=payload)
         except (httpx.TransportError, httpx.TimeoutException) as exc:
-            raise PaddleXError(f"{context}请求 PaddleX 失败：{exc}") from exc
+            safe_message = f"{context}请求 PaddleX 失败"
+            raise PaddleXError(f"{safe_message}：{exc}", safe_message=safe_message) from exc
 
         body = self._decode_response(response, context=context)
         error_code = body.get("errorCode")
         if response.status_code != 200 or error_code != 0:
-            message = f"HTTP {response.status_code}"
+            status = _remote_error_status(response, error_code)
+            message = status
             if include_error_message:
-                message = body.get("errorMsg") or message
-            elif isinstance(error_code, int):
-                message = f"{message}，PaddleX errorCode={error_code}"
-            raise PaddleXError(f"{context}解析失败：{message}")
+                message = body.get("errorMsg") or f"HTTP {response.status_code}"
+            raise PaddleXError(
+                f"{context}解析失败：{message}", safe_message=f"{context}解析失败：{status}"
+            )
 
         result = body.get("result") or {}
         if not isinstance(result, dict):
@@ -131,17 +133,36 @@ class PaddleXClient:
                 with attempt:
                     response = await self._client.post(self.settings.inference_url, json=payload)
         except (httpx.TransportError, httpx.TimeoutException) as exc:
-            raise PaddleXError(f"Image request to PaddleX failed: {exc}") from exc
+            raise PaddleXError(
+                f"Image request to PaddleX failed: {exc}",
+                safe_message="Image request to PaddleX failed",
+            ) from exc
 
         context = "image"
         body = self._decode_response(response, context=context)
-        if response.status_code != 200 or body.get("errorCode") != 0:
+        error_code = body.get("errorCode")
+        if response.status_code != 200 or error_code != 0:
             message = body.get("errorMsg") or f"HTTP {response.status_code}"
-            raise PaddleXError(f"Image parsing failed: {message}")
+            raise PaddleXError(
+                f"Image parsing failed: {message}",
+                safe_message=f"Image parsing failed: {_remote_error_status(response, error_code)}",
+            )
 
-        results = (body.get("result") or {}).get("layoutParsingResults") or []
+        result = body.get("result") or {}
+        if not isinstance(result, dict):
+            raise PaddleXError("Image response result must be an object")
+        results = result.get("layoutParsingResults") or []
+        if not isinstance(results, list) or any(not isinstance(page, dict) for page in results):
+            raise PaddleXError("Image response layoutParsingResults must be an array of objects")
         if len(results) != 1:
             raise PaddleXError(
                 f"Image response count mismatch: expected 1, received {len(results)}"
             )
         return results[0]
+
+
+def _remote_error_status(response: httpx.Response, error_code: Any) -> str:
+    message = f"HTTP {response.status_code}"
+    if isinstance(error_code, int):
+        message = f"{message}，PaddleX errorCode={error_code}"
+    return message

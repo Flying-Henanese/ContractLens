@@ -108,6 +108,18 @@ class ContentReference(BaseModel):
     end_offset: int
 
 
+PageLabel = Literal["id_card", "electronic_credential", "certificate"]
+
+
+class PageOcrContent(BaseModel):
+    type: Literal["text"] = "text"
+    source: Literal["ocr"] = "ocr"
+    text: str
+    document_type: Literal["id_card", "certificate"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class PageResult(BaseModel):
     page_num: int
     document_content: str
@@ -118,6 +130,12 @@ class PageResult(BaseModel):
     )
     content_references: list[ContentReference] = Field(default_factory=list)
     parse_time: float
+    page_labels: list[PageLabel] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    page_ocr_contents: list[PageOcrContent] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def require_structured_details(self) -> PageResult:

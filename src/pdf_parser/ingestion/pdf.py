@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
+from threading import Lock
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 from pdf_parser.errors import InvalidPdfError
+from pdf_parser.ingestion.image import encode_page_jpeg
+
+# PDFium requires serialized calls across threads, even for separate documents.
+_PDFIUM_LOCK = Lock()
+_PDF_READ_ERRORS = (OSError, PdfReadError, KeyError, TypeError, ValueError)
 
 
 @dataclass(frozen=True)
@@ -41,15 +49,36 @@ def read_pdf_parts(path: Path, *, part_count: int) -> list[PdfPart]:
                 parts.append(PdfPart(_write_pages(reader, start, stop), start + 1, size))
                 start = stop
             return parts
-    except (OSError, PdfReadError) as exc:
+    except _PDF_READ_ERRORS as exc:
         raise InvalidPdfError(f"无法读取 PDF：{path}") from exc
 
 
 def count_pdf_pages(path: Path) -> int:
     try:
         return _validate_pdf(PdfReader(path))
-    except (OSError, PdfReadError) as exc:
+    except _PDF_READ_ERRORS as exc:
         raise InvalidPdfError(f"无法读取 PDF：{path}") from exc
+
+
+def render_pdf_page(path: Path, page_num: int, *, dpi: int, max_image_side: int) -> bytes:
+    """Rasterize one original page with its PDF rotation applied."""
+    from pypdfium2 import PdfDocument, PdfiumError
+
+    if page_num < 1:
+        raise InvalidPdfError("PDF 页码必须从 1 开始")
+    try:
+        with _PDFIUM_LOCK, PdfDocument(path, password="") as document:
+            with closing(document[page_num - 1]) as page:
+                width, height = page.get_size()
+                if not (isfinite(width) and isfinite(height) and min(width, height) > 0):
+                    raise InvalidPdfError(f"PDF 第 {page_num} 页尺寸无效")
+                scale = min(dpi / 72, max_image_side / max(width, height))
+                with closing(page.render(scale=scale)) as bitmap:
+                    image = bitmap.to_pil().copy()
+        with image:
+            return encode_page_jpeg(image)
+    except (IndexError, OSError, OverflowError, PdfiumError, ValueError):
+        raise InvalidPdfError(f"无法渲染 PDF 第 {page_num} 页") from None
 
 
 def iter_pdf_pages(path: Path) -> Iterator[tuple[int, bytes]]:
@@ -57,11 +86,10 @@ def iter_pdf_pages(path: Path) -> Iterator[tuple[int, bytes]]:
     try:
         reader = PdfReader(path)
         page_count = _validate_pdf(reader)
-    except (OSError, PdfReadError) as exc:
+        for page_index in range(page_count):
+            yield page_index + 1, _write_pages(reader, page_index, page_index + 1)
+    except _PDF_READ_ERRORS as exc:
         raise InvalidPdfError(f"无法读取 PDF：{path}") from exc
-
-    for page_index in range(page_count):
-        yield page_index + 1, _write_pages(reader, page_index, page_index + 1)
 
 
 def _write_pages(reader: PdfReader, start: int, stop: int) -> bytes:

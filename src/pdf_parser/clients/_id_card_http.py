@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -27,11 +28,13 @@ async def post_json(
     error_type: type[PdfParserError],
     timeout: float,
     retries: int,
+    on_retry: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     retryer = AsyncRetrying(
-        stop=stop_after_attempt(1 + min(retries, 1)),
+        stop=stop_after_attempt(1 + retries),
         wait=wait_fixed(0.2),
         retry=retry_if_exception_type(httpx.TransportError),
+        before_sleep=(lambda _: on_retry()) if on_retry is not None else None,
         reraise=True,
     )
     try:

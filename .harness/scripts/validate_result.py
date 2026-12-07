@@ -55,8 +55,26 @@ def _validate_page(page: Any, page_index: int) -> int:
     page_num = page.get("page_num")
     _expect(isinstance(page_num, int) and page_num >= 1, f"{path}.page_num must be positive")
     content = page.get("document_content")
+    page_labels = page.get("page_labels")
+    page_ocr_contents = page.get("page_ocr_contents")
     _expect(
-        isinstance(content, str) and content.strip(), f"{path}.document_content must be non-empty"
+        (page_labels is None) == (page_ocr_contents is None),
+        f"{path}.page_labels and page_ocr_contents must appear together",
+    )
+    if page_labels is not None:
+        _expect(len(set(page_labels)) == len(page_labels), f"{path}.page_labels must be unique")
+        _expect(
+            not page_ocr_contents or bool(page_labels), f"{path}.page_ocr_contents requires labels"
+        )
+        if page_ocr_contents:
+            _expect(
+                all(item["text"] for item in page_ocr_contents)
+                and any(item["text"].strip() for item in page_ocr_contents),
+                f"{path}.page_ocr_contents must contain text",
+            )
+    _expect(
+        isinstance(content, str) and bool(content.strip() or page_ocr_contents),
+        f"{path}.document_content or page_ocr_contents must be non-empty",
     )
     width, height = page.get("image_width"), page.get("image_height")
     _expect(isinstance(width, int) and width > 0, f"{path}.image_width must be positive")

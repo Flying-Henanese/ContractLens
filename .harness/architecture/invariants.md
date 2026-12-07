@@ -12,7 +12,8 @@
 3. 统一 Compose 中，首轮解析使用 `http://paddleocr-vl-api:8080`。独立运行网关时通过
    `PDF_PARSER_ENDPOINT` 指定 PaddleX 地址。证件增强启用后，候选子图筛查使用配置的 systemone，
    命中后的 OCR 在 Compose 中使用 `http://paddleocr-vlm-server:8118`，独立运行时使用配置的
-   vLLM 地址。证件增强的分类请求体仅在内存中处理。
+   vLLM 地址。HTTP 页级 OCR 通过相同端点发送完整原页和补跑命中页，与首轮版面解析并行。
+   证件增强和页级 OCR 的分类请求体仅在内存中处理。
 4. 根 Compose 和 overlay 负责设备映射及推理容器编排。推理模块持有 Pipeline YAML 和
    平台相关启动配置，根 Compose 通过只读挂载或服务启动参数提供这些配置，网关模块不得复制或改变它们。
 
@@ -73,5 +74,8 @@
 6. 证件详情使用 `IdCard` 或 `IdCardOffshore`，正文分别使用 `[身份证N]` 和 `[境外证件N]`。
    引用的 `target_id` 等于对应的 `id_card_id`。编号按页、按类型分别生成，坐标为子图或
    对应版面块的整页像素坐标。
+7. 开启 HTTP 页级 OCR 时，`page_labels` 和 `page_ocr_contents` 写入对应原页的 `PageResult`。
+   每个命中页补跑一次，未命中页返回空列表。命中页收到合法空白 OCR 文本时保留标签和空
+   OCR 列表。关闭开关时省略两字段。正文、元素和引用沿用常规解析及可选子图增强的结果。
 
 完整字段结构由 `src/pdf_parser/models.py` 和相关测试定义；本文件不复制 Pydantic 字段清单。

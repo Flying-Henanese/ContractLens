@@ -138,6 +138,13 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 由网关在内存中处理。开启增强的输出包含证件 OCR 文本和结构化字段，请按业务数据权限管理结果。
 见 [HTTP 证件增强](docs/api.md#证件子图增强)。
 
+### 页级证件标记与整页 OCR
+
+三个文档 HTTP 入口接受默认关闭的 `?enable_page_ocr=true`。网关并行运行常规解析和
+整页证件分类，每个命中页向同栈 vLLM 提交一次整页 OCR。开启时，每页返回
+`page_labels` 和 `page_ocr_contents`，可与子图增强同时使用。CUDA 与 Ascend 网关
+镜像都通过根目录的依赖锁文件安装 PDF 渲染库。见 [HTTP 页级 OCR](docs/api.md#页级证件标记与整页-ocr)。
+
 ## 输出结构
 
 ```json

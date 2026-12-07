@@ -1,6 +1,36 @@
 from pathlib import Path
+from tomllib import loads
+
+from pdf_parser.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_page_ocr_configuration_and_pdfium_wheels_cover_both_gateways():
+    for filename, compose, env in (
+        ("Dockerfile", "compose.yaml", ".env.template"),
+        ("Dockerfile.ascend", "compose.ascend.yaml", ".env.ascend.template"),
+    ):
+        assert "COPY pyproject.toml uv.lock ./" in (ROOT / filename).read_text()
+        compose_text = (ROOT / compose).read_text()
+        env_text = (ROOT / env).read_text()
+        for field_name, field in Settings.model_fields.items():
+            if field_name.startswith("page_ocr_"):
+                name = f"PDF_PARSER_{field_name.upper()}"
+                default = (
+                    format(field.default, "g")
+                    if isinstance(field.default, float)
+                    else str(field.default).lower()
+                )
+                assert f"{name}: ${{{name}:-{default}}}" in compose_text
+                assert f"{name}={default}" in env_text
+
+    project = loads((ROOT / "pyproject.toml").read_text())
+    assert any(dep.startswith("pypdfium2>=") for dep in project["project"]["dependencies"])
+    lock = loads((ROOT / "uv.lock").read_text())
+    pdfium = next(package for package in lock["package"] if package["name"] == "pypdfium2")
+    for arch in ("x86_64", "aarch64"):
+        assert any(f"manylinux2014_{arch}.whl" in wheel["url"] for wheel in pdfium["wheels"])
 
 
 def test_dockerfile_separates_cuda_build_and_runtime_stages():

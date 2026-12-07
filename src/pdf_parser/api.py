@@ -20,7 +20,13 @@ from pdf_parser.errors import (
 )
 from pdf_parser.ingestion.image import detect_image_format
 from pdf_parser.models import ParseResponse
-from pdf_parser.service import parse_image, parse_pdf, parse_pdf_split, parse_pdf_whole
+from pdf_parser.service import (
+    parse_image,
+    parse_pdf,
+    parse_pdf_split,
+    parse_pdf_whole,
+    parse_with_page_ocr,
+)
 
 DOCUMENT_TIMEOUT_SECONDS = 1200.0
 RECEIPT_TIMEOUT_SECONDS = 1200.0
@@ -39,6 +45,7 @@ _IMAGE_CONTENT_TYPES_BY_SUFFIX = {
 _RECEIPT_SUFFIXES = _DOCUMENT_PDF_SUFFIXES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX)
 _RECEIPT_CONTENT_TYPES = _DOCUMENT_PDF_CONTENT_TYPES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX.values())
 IdCardOcrQuery = Annotated[bool | None, Query(description="是否开启身份证与境外证件二次识别")]
+PageOcrQuery = Annotated[bool | None, Query(description="是否开启页级证件分类与整页 OCR")]
 
 app = FastAPI(
     title="PDF Parser API",
@@ -57,9 +64,10 @@ app.state.receipt_timeout_seconds = RECEIPT_TIMEOUT_SECONDS
 def parse_document(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
+    enable_page_ocr: PageOcrQuery = None,
 ) -> ParseResponse:
     """逐页提交 PDF，或解析单张图像。"""
-    return _parse_document(file, parse_pdf, enable_id_card_ocr)
+    return _parse_document(file, parse_pdf, enable_id_card_ocr, enable_page_ocr)
 
 
 @app.post(
@@ -70,8 +78,9 @@ def parse_document(
 def parse_document_whole(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
+    enable_page_ocr: PageOcrQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_whole, enable_id_card_ocr)
+    return _parse_document(file, parse_pdf_whole, enable_id_card_ocr, enable_page_ocr)
 
 
 @app.post(
@@ -82,14 +91,16 @@ def parse_document_whole(
 def parse_document_split(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
+    enable_page_ocr: PageOcrQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_split, enable_id_card_ocr)
+    return _parse_document(file, parse_pdf_split, enable_id_card_ocr, enable_page_ocr)
 
 
 def _parse_document(
     file: UploadFile,
     pdf_parser: Callable[[Path, Settings], Awaitable[ParseResponse]],
     enable_id_card_ocr: bool | None = None,
+    enable_page_ocr: bool | None = None,
 ) -> ParseResponse:
     input_kind = _validate_document_upload(file)
 
@@ -109,10 +120,18 @@ def _parse_document(
         settings = Settings(timeout_seconds=DOCUMENT_TIMEOUT_SECONDS)
         if enable_id_card_ocr is not None:
             settings.id_card_enabled = enable_id_card_ocr
+        if enable_page_ocr is not None:
+            settings.page_ocr_enabled = enable_page_ocr
+
+        async def parse_input() -> ParseResponse:
+            if input_kind == "pdf":
+                return await pdf_parser(input_path, settings)
+            return await parse_image(input_path, settings=settings)
+
         parser = (
-            pdf_parser(input_path, settings)
-            if input_kind == "pdf"
-            else parse_image(input_path, settings=settings)
+            parse_with_page_ocr(input_path, settings, parse_input, is_image=input_kind == "image")
+            if settings.page_ocr_enabled
+            else parse_input()
         )
         try:
             return asyncio.run(asyncio.wait_for(parser, timeout=DOCUMENT_TIMEOUT_SECONDS))
