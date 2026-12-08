@@ -24,3 +24,7 @@ class SystemOneError(PdfParserError):
 
 class VlmOcrError(PdfParserError):
     """The ID document OCR service could not complete the request."""
+
+
+class VlmOcrRepetitiveTruncationError(VlmOcrError):
+    """A whole-page OCR completion reached its limit in a repetition loop."""

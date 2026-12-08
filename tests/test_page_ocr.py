@@ -30,10 +30,10 @@ def _endpoints(monkeypatch):
     monkeypatch.setenv("PDF_PARSER_ID_CARD_ENABLED", "false")
 
 
-def _pdf(page_count: int) -> bytes:
+def _pdf(page_count: int, *, height: int = 300) -> bytes:
     writer = PdfWriter()
     for index in range(page_count):
-        writer.add_blank_page(width=200 + index * 10, height=300)
+        writer.add_blank_page(width=200 + index * 10, height=height)
     stream = BytesIO()
     writer.write(stream)
     return stream.getvalue()
@@ -98,9 +98,9 @@ def _classifier_response(identity: str, certificate: str) -> httpx.Response:
     )
 
 
-def _ocr_response(text: str) -> httpx.Response:
+def _ocr_response(text: str, *, finish_reason: str = "stop") -> httpx.Response:
     return httpx.Response(
-        200, json={"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+        200, json={"choices": [{"message": {"content": text}, "finish_reason": finish_reason}]}
     )
 
 
@@ -425,17 +425,128 @@ def test_malformed_pdf_page_tree_returns_400(route):
 
 
 @respx.mock
-@pytest.mark.parametrize("finish_reason,choice_count", [("stop", 2), ("content_filter", 1)])
+@pytest.mark.parametrize(
+    "finish_reason,choice_count", [("stop", 2), ("content_filter", 1), ("length", 1)]
+)
 def test_incomplete_page_ocr_result_fails_before_delivery(finish_reason, choice_count):
     respx.post(_LAYOUT).mock(return_value=_layout_response())
     respx.post(_CLASSIFIER).mock(return_value=_classifier_response("yes", "no"))
     choice = {"message": {"content": "敏感模拟文本"}, "finish_reason": finish_reason}
-    respx.post(_OCR).mock(
+    ocr = respx.post(_OCR).mock(
         return_value=httpx.Response(200, json={"choices": [choice] * choice_count})
     )
-    response = _post("parse", _pdf(1))
+    response = _post("parse", _pdf(1, height=900))
     assert response.status_code == 502
+    assert ocr.call_count == 1
     assert "敏感模拟文本" not in response.text
+
+
+@respx.mock
+def test_nonrepetitive_length_limit_fails_without_recovery():
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    long_text = "\n".join(f"合成条目 {number:04d}。" for number in range(1200))
+    ocr = respx.post(_OCR).mock(return_value=_ocr_response(long_text, finish_reason="length"))
+    response = _post("parse-split", _pdf(1, height=900))
+    assert response.status_code == 502
+    assert ocr.call_count == 1
+    assert "合成条目" not in response.text
+
+
+@respx.mock
+def test_repetitive_truncation_rerenders_page_once_and_keeps_layout(caplog):
+    caplog.set_level("INFO", logger="uvicorn.error.pdf_parser.page_ocr")
+    layout = respx.post(_LAYOUT).mock(return_value=_layout_response())
+    classifier = respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    repeated_text = "模拟重复OCR内容\n" * 300
+    ocr = respx.post(_OCR).mock(
+        side_effect=[
+            _ocr_response(repeated_text, finish_reason="length"),
+            _ocr_response("合成证书"),
+        ]
+    )
+
+    response = _post("parse-split", _pdf(1, height=900))
+
+    assert response.status_code == 200
+    page = response.json()["data"]["doc_recognize_result"][0]
+    assert page["document_content"] == "常规正文"
+    assert page["page_labels"] == ["certificate"]
+    assert page["page_ocr_contents"] == [{"type": "text", "source": "ocr", "text": "合成证书"}]
+    assert layout.call_count == classifier.call_count == 1
+    assert ocr.call_count == 2
+    for call, long_side in zip(ocr.calls, [2048, 1800], strict=True):
+        payload = json.loads(call.request.content)
+        image = payload["messages"][0]["content"][0]["image_url"]["url"]
+        with Image.open(BytesIO(base64.b64decode(image.split(",", 1)[1]))) as jpeg:
+            assert max(jpeg.size) == long_side
+        assert payload["max_completion_tokens"] == 4096
+    assert "ocr_calls=1" in caplog.text
+    assert "ocr_recoveries=1" in caplog.text
+    assert "模拟重复OCR内容" not in caplog.text
+
+
+@respx.mock
+@pytest.mark.parametrize("result", ["length", "repeated_stop", "blank_stop", "transport_failure"])
+def test_failed_recovery_returns_502_without_another_ocr_call(result):
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    repeated_text = "模拟重复OCR内容\n" * 300
+    recovery = {
+        "length": _ocr_response(repeated_text, finish_reason="length"),
+        "repeated_stop": _ocr_response(repeated_text),
+        "blank_stop": _ocr_response("\n "),
+        "transport_failure": httpx.ConnectError("敏感模拟传输错误"),
+    }
+    ocr = respx.post(_OCR).mock(
+        side_effect=[_ocr_response(repeated_text, finish_reason="length"), recovery[result]]
+    )
+    response = _post("parse-split", _pdf(1, height=900))
+    assert response.status_code == 502
+    assert ocr.call_count == 2
+    assert "模拟重复OCR内容" not in response.text
+    assert "敏感模拟传输错误" not in response.text
+
+
+@respx.mock
+@pytest.mark.parametrize("classification_side", [1536, 2200])
+def test_repetitive_truncation_does_not_resend_an_equally_sized_render(
+    monkeypatch, classification_side
+):
+    monkeypatch.setenv(
+        "PDF_PARSER_PAGE_OCR_CLASSIFICATION_MAX_IMAGE_SIDE", str(classification_side)
+    )
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    ocr = respx.post(_OCR).mock(
+        return_value=_ocr_response("模拟重复OCR内容\n" * 300, finish_reason="length")
+    )
+    response = _post("parse-split", _pdf(1))
+    assert response.status_code == 502
+    assert ocr.call_count == 1
+
+
+@respx.mock
+def test_shrink_recovery_uses_the_remaining_page_ocr_deadline(monkeypatch):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_TIMEOUT_SECONDS", "0.5")
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    calls = 0
+
+    async def recognize(_request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await asyncio.sleep(0.2)
+            return _ocr_response("合成重复内容\n" * 300, finish_reason="length")
+        await asyncio.sleep(0.4)
+        return _ocr_response("迟到的 OCR 文本")
+
+    respx.post(_OCR).mock(side_effect=recognize)
+    response = _post("parse-split", _pdf(1, height=900))
+    assert response.status_code == 502
+    assert calls == 2
+    assert "请求超时" in response.json()["detail"]
 
 
 _SYNTHETIC_FRONT = (
