@@ -81,6 +81,18 @@ def render_pdf_page(path: Path, page_num: int, *, dpi: int, max_image_side: int)
         raise InvalidPdfError(f"无法渲染 PDF 第 {page_num} 页") from None
 
 
+def read_pdf_page(path: Path, page_num: int) -> bytes:
+    """Extract one source page, preserving rotation and original page geometry."""
+    try:
+        with path.open("rb") as stream:
+            reader = PdfReader(stream)
+            if not 1 <= page_num <= _validate_pdf(reader):
+                raise InvalidPdfError(f"PDF 页码超出范围：{page_num}")
+            return _write_pages(reader, page_num - 1, page_num)
+    except _PDF_READ_ERRORS:
+        raise InvalidPdfError(f"无法读取 PDF 第 {page_num} 页") from None
+
+
 def iter_pdf_pages(path: Path) -> Iterator[tuple[int, bytes]]:
     """Yield one self-contained PDF per page using 1-based page numbers."""
     try:

@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     page_ocr_retries: int = Field(default=1, ge=0, le=3)
     page_ocr_max_tokens: int = Field(default=4096, ge=64, le=8192)
 
+    page_ocr_credential_fallback_enabled: bool = True
+    page_ocr_fallback_layout_threshold: float = Field(default=0.4, ge=0, le=1)
+    page_ocr_fallback_layout_timeout_seconds: float = Field(default=30, gt=0)
+    page_ocr_fallback_max_pages: int = Field(default=8, ge=0, le=100)
+    page_ocr_fallback_crop_timeout_seconds: float = Field(default=20, gt=0)
+    page_ocr_fallback_crop_max_tokens: int = Field(default=768, ge=64, le=4096)
+
     @property
     def inference_url(self) -> str:
         return f"{self.endpoint.rstrip('/')}/layout-parsing"

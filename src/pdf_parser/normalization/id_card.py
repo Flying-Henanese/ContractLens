@@ -206,11 +206,7 @@ def _validate_mainland(
     if invalid:
         warnings.append("invalid_id_number_format")
     if number:
-        total = sum(
-            int(digit) * weight
-            for digit, weight in zip(number[:17], _CHECKSUM_WEIGHTS, strict=True)
-        )
-        invalid = number[-1] != _CHECKSUM_VALUES[total % 11]
+        invalid = not id_number_checksum_matches(number)
         if invalid:
             warnings.append("checksum_mismatch")
         if fields.birth_date and fields.birth_date.replace("-", "") != number[6:14]:
@@ -224,3 +220,10 @@ def _validate_mainland(
     if side in {"back", "unknown"}:
         return IdCardValidation(status="unapplicable", warnings=warnings)
     return IdCardValidation(status="valid", warnings=warnings)
+
+
+def id_number_checksum_matches(number: str) -> bool:
+    total = sum(
+        int(digit) * weight for digit, weight in zip(number[:17], _CHECKSUM_WEIGHTS, strict=True)
+    )
+    return number[-1] == _CHECKSUM_VALUES[total % 11]

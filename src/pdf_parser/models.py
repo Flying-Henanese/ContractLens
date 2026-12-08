@@ -120,6 +120,43 @@ class PageOcrContent(BaseModel):
     )
 
 
+CredentialType = Literal["mainland_id_card", "offshore_id_card", "unknown"]
+CredentialSide = Literal["front", "back", "unknown"]
+CredentialReadSource = Literal["page_ocr", "crop_ocr"]
+CredentialBBox = tuple[int, int, int, int]
+
+
+class CredentialFields(IdCardFields):
+    document_number: str | None = None
+    mrz_lines: list[str] | None = None
+
+
+class CredentialEvidence(BaseModel):
+    source: CredentialReadSource
+    bbox: CredentialBBox | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CredentialConflictValue(CredentialEvidence):
+    value: str
+
+
+class PageCredential(BaseModel):
+    credential_type: CredentialType
+    card_side: CredentialSide
+    source: Literal["page_ocr", "crop_ocr", "mixed", "none"]
+    bbox: CredentialBBox | None = Field(default=None, exclude_if=lambda value: value is None)
+    fields: CredentialFields = Field(default_factory=CredentialFields)
+    field_sources: dict[str, list[CredentialEvidence]] = Field(default_factory=dict)
+    validation: IdCardValidation
+    verification_status: Literal[
+        "cross_checked", "single_read_unverified", "incomplete", "conflict"
+    ]
+    needs_review: bool
+    conflicts: dict[str, list[CredentialConflictValue]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+
+
 class PageResult(BaseModel):
     page_num: int
     document_content: str
@@ -134,6 +171,10 @@ class PageResult(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     page_ocr_contents: list[PageOcrContent] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    page_credentials: list[PageCredential] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

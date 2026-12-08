@@ -241,3 +241,33 @@ def test_result_validator_cli(tmp_path: Path):
 
     assert result.returncode == 0, result.stderr
     assert "validation passed" in result.stdout
+
+
+def test_result_validator_checks_credential_conflict_evidence():
+    validator = _load_validator()
+    payload = _valid_payload()
+    page = payload["data"]["doc_recognize_result"][0]
+    credential = {
+        "credential_type": "mainland_id_card",
+        "card_side": "back",
+        "source": "mixed",
+        "fields": {"valid_period": None},
+        "validation": {"status": "incomplete"},
+        "verification_status": "conflict",
+        "needs_review": True,
+        "conflicts": {
+            "valid_period": [
+                {"source": "page_ocr", "value": "2020-01-01-2030-01-01"},
+                {
+                    "source": "crop_ocr",
+                    "value": "2020-01-01-2031-01-01",
+                    "bbox": [10, 20, 60, 50],
+                },
+            ]
+        },
+    }
+    page.update(page_labels=["id_card"], page_ocr_contents=[], page_credentials=[credential])
+    validator.validate(payload)
+    credential["conflicts"]["valid_period"][1]["bbox"] = [10, 20, 120, 50]
+    with pytest.raises(validator.ContractValidationError, match=r"conflicts\.valid_period\.bbox"):
+        validator.validate(payload)

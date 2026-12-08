@@ -36,7 +36,20 @@ class VlmOcrClient:
             timeout=self.settings.page_ocr_timeout_seconds,
             retries=self.settings.page_ocr_retries,
             on_retry=on_retry,
-            whole_page=True,
+            strict_completion=True,
+        )
+
+    async def recognize_credential_crop(
+        self, image: str, *, page_num: int, on_retry: Callable[[], None]
+    ) -> str:
+        return await self._recognize(
+            image,
+            service=f"第 {page_num} 页证件子图补读",
+            max_tokens=self.settings.page_ocr_fallback_crop_max_tokens,
+            timeout=self.settings.page_ocr_fallback_crop_timeout_seconds,
+            retries=self.settings.page_ocr_retries,
+            on_retry=on_retry,
+            strict_completion=True,
         )
 
     async def _recognize(
@@ -48,7 +61,7 @@ class VlmOcrClient:
         timeout: float,
         retries: int,
         on_retry: Callable[[], None] | None = None,
-        whole_page: bool = False,
+        strict_completion: bool = False,
     ) -> str:
         payload = {
             "model": self.settings.vlm_model,
@@ -75,7 +88,7 @@ class VlmOcrClient:
             on_retry=on_retry,
         )
         choices = body.get("choices")
-        if whole_page and (not isinstance(choices, list) or len(choices) != 1):
+        if strict_completion and (not isinstance(choices, list) or len(choices) != 1):
             raise VlmOcrError(f"{service} 响应应包含一项 OCR 结果")
         choice = choices[0] if isinstance(choices, list) and choices else None
         if not isinstance(choice, dict):
@@ -86,6 +99,6 @@ class VlmOcrClient:
             raise VlmOcrError(f"{service} 响应缺少文本内容")
         if choice.get("finish_reason") == "length":
             raise VlmOcrError(f"{service} 达到文本长度上限")
-        if whole_page and choice.get("finish_reason") != "stop":
+        if strict_completion and choice.get("finish_reason") != "stop":
             raise VlmOcrError(f"{service} 未正常结束")
         return content

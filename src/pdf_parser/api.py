@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
 
 from pdf_parser.config import Settings
+from pdf_parser.credential_fallback import CredentialCandidates
 from pdf_parser.errors import (
     InvalidImageError,
     InvalidPdfError,
@@ -46,6 +47,9 @@ _RECEIPT_SUFFIXES = _DOCUMENT_PDF_SUFFIXES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX)
 _RECEIPT_CONTENT_TYPES = _DOCUMENT_PDF_CONTENT_TYPES | set(_IMAGE_CONTENT_TYPES_BY_SUFFIX.values())
 IdCardOcrQuery = Annotated[bool | None, Query(description="是否开启身份证与境外证件二次识别")]
 PageOcrQuery = Annotated[bool | None, Query(description="是否开启页级证件分类与整页 OCR")]
+CredentialFallbackQuery = Annotated[
+    bool | None, Query(description="页级 OCR 命中后是否按需补读实体证件")
+]
 
 app = FastAPI(
     title="PDF Parser API",
@@ -65,9 +69,12 @@ def parse_document(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
+    enable_credential_fallback: CredentialFallbackQuery = None,
 ) -> ParseResponse:
     """逐页提交 PDF，或解析单张图像。"""
-    return _parse_document(file, parse_pdf, enable_id_card_ocr, enable_page_ocr)
+    return _parse_document(
+        file, parse_pdf, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+    )
 
 
 @app.post(
@@ -79,8 +86,11 @@ def parse_document_whole(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
+    enable_credential_fallback: CredentialFallbackQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_whole, enable_id_card_ocr, enable_page_ocr)
+    return _parse_document(
+        file, parse_pdf_whole, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+    )
 
 
 @app.post(
@@ -92,15 +102,25 @@ def parse_document_split(
     file: Annotated[UploadFile, File(description="需要解析的 PDF 或图像文件")],
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
+    enable_credential_fallback: CredentialFallbackQuery = None,
 ) -> ParseResponse:
-    return _parse_document(file, parse_pdf_split, enable_id_card_ocr, enable_page_ocr)
+    return _parse_document(
+        file, parse_pdf_split, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+    )
+
+
+class _PdfParser(Protocol):
+    def __call__(
+        self, path: Path, settings: Settings, *, candidates: CredentialCandidates | None = None
+    ) -> Awaitable[ParseResponse]: ...
 
 
 def _parse_document(
     file: UploadFile,
-    pdf_parser: Callable[[Path, Settings], Awaitable[ParseResponse]],
+    pdf_parser: _PdfParser,
     enable_id_card_ocr: bool | None = None,
     enable_page_ocr: bool | None = None,
+    enable_credential_fallback: bool | None = None,
 ) -> ParseResponse:
     input_kind = _validate_document_upload(file)
 
@@ -123,13 +143,36 @@ def _parse_document(
         if enable_page_ocr is not None:
             settings.page_ocr_enabled = enable_page_ocr
 
+        if enable_credential_fallback is True and not settings.page_ocr_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="enable_credential_fallback=true 需要启用页级 OCR",
+            )
+        if enable_credential_fallback is not None:
+            settings.page_ocr_credential_fallback_enabled = enable_credential_fallback
+        candidates = (
+            CredentialCandidates(settings)
+            if settings.page_ocr_enabled and settings.page_ocr_credential_fallback_enabled
+            else None
+        )
+
         async def parse_input() -> ParseResponse:
             if input_kind == "pdf":
-                return await pdf_parser(input_path, settings)
-            return await parse_image(input_path, settings=settings)
+                if candidates is None:
+                    return await pdf_parser(input_path, settings)
+                return await pdf_parser(input_path, settings, candidates=candidates)
+            if candidates is None:
+                return await parse_image(input_path, settings=settings)
+            return await parse_image(input_path, settings=settings, candidates=candidates)
 
         parser = (
-            parse_with_page_ocr(input_path, settings, parse_input, is_image=input_kind == "image")
+            parse_with_page_ocr(
+                input_path,
+                settings,
+                parse_input,
+                is_image=input_kind == "image",
+                candidates=candidates,
+            )
             if settings.page_ocr_enabled
             else parse_input()
         )

@@ -98,6 +98,44 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_id_c
 配置。页级配置缺失、上游协议错误和调用失败返回 HTTP 502。输入或渲染失败返回 HTTP 400。
 文档耗尽 1200 秒处理预算时返回 HTTP 504。
 
+### 实体证件按需补读
+
+启用页级 OCR 后，三个文档 HTTP 入口默认启用 `enable_credential_fallback`。显式查询值优先于
+`PDF_PARSER_PAGE_OCR_CREDENTIAL_FALLBACK_ENABLED`（默认 `true`）。页级 OCR 关闭时，
+显式传 `enable_credential_fallback=true` 返回 HTTP 400。关闭任一开关时省略
+`page_credentials`。CLI 沿用现有解析和子图增强入口。
+
+`page_credentials` 与 `document_details` 和 `page_ocr_contents` 平级。实体身份证件命中页按
+单面或区域返回条目，证书、电子身份证明等只返回各自的整页 OCR 结果。没有 `id_card` 标签的页面
+返回 `[]`。有 `id_card` 标签但没有可确定的证件或字段时，返回一个需要复核的未知证件条目。
+`page_ocr_contents` 保留 OCR 原文，其可选 `document_type` 保留为文本归类占位。
+
+| 字段 | 含义 |
+| --- | --- |
+| `credential_type` | `mainland_id_card`、`offshore_id_card` 或 `unknown`。一期按大陆居民身份证规则检查字段，其他证件的可用字段提交复核 |
+| `card_side` | `front`（人像面）、`back`（国徽面）或 `unknown` |
+| `source` | `page_ocr`、`crop_ocr`、`mixed` 或 `none` |
+| `bbox` | 可确认单面区域时提供 `[x0,y0,x1,y1]`，以 PaddleX 页面左上角为像素原点 |
+| `fields` | 正面包括姓名、性别、民族、出生日期、住址和身份证号码，背面包括签发机关和有效期限。字段缺失、无效或冲突时对应值为 `null` |
+| `field_sources` | 各字段的证据列表。每项包含 `source`，子图来源可带 `bbox` |
+| `validation` | 字段验证状态及告警代码，包括身份证号码校验、生日或性别不符、有效期限无效 |
+| `verification_status` | `single_read_unverified`（单次有效读数）、`cross_checked`（有跨来源核对一致的字段）、`incomplete`（字段不足或类型待核）或 `conflict`（有效读数冲突） |
+| `needs_review` | 状态为 `incomplete` 或 `conflict` 时为 `true` |
+| `conflicts` | 可选。按冲突字段记录各候选值、来源及可用坐标 |
+
+对实体证件命中且卡面仍不确定的页面，网关追加一次可见面细查。整页已读齐双面且候选数量吻合时
+可以直接交付。网关优先使用常规布局导出的子图。只有合并后仍有漏读或可见面待确认时，才在常规解析之后串行
+发起单页低阈值布局。每页最多一次，每文档默认最多八页。常规布局默认阈值为 `0.5`，回查
+默认阈值为 `0.4`。回查裁图独立交付到 `page_credentials`。正文、版面详情、引用及
+`parse_time` 继续由常规解析和已启用的旧子图增强生成。
+
+可通过 `PDF_PARSER_PAGE_OCR_FALLBACK_LAYOUT_THRESHOLD`、
+`PDF_PARSER_PAGE_OCR_FALLBACK_MAX_PAGES` 与
+`PDF_PARSER_PAGE_OCR_FALLBACK_LAYOUT_TIMEOUT_SECONDS`（默认 30 秒）控制回查。
+子图使用 `PDF_PARSER_PAGE_OCR_FALLBACK_CROP_MAX_TOKENS`（默认 768）和
+`PDF_PARSER_PAGE_OCR_FALLBACK_CROP_TIMEOUT_SECONDS`（默认 20 秒）。合法空白子图
+记为未补得字段。上游失败返回 502，耗尽整份请求的 1200 秒预算返回 504。
+
 ## 票据识别
 
 `POST /api/v1/receipts/recognize` 接收相同的 `file` 字段。该接口为预留入口，验证上传类型后

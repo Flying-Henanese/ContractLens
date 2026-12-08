@@ -48,6 +48,62 @@ def _validate_positions(value: Any, width: int, height: int, path: str) -> None:
             _expect(0 <= x <= width and 0 <= y <= height, f"{point_path} is outside the page")
 
 
+def _validate_credentials(page: dict[str, Any], width: int, height: int, path: str) -> None:
+    if "page_credentials" not in page:
+        return
+    credentials = page["page_credentials"]
+    labels = page.get("page_labels")
+    _expect(labels is not None, f"{path}.page_credentials requires page OCR")
+    _expect(
+        bool(credentials) == ("id_card" in labels),
+        f"{path}.page_credentials must be non-empty exactly on id_card pages",
+    )
+    for index, credential in enumerate(credentials):
+        item_path = f"{path}.page_credentials[{index}]"
+        fields = credential["fields"]
+        status = credential["verification_status"]
+        conflicts = credential.get("conflicts", {})
+        sources = credential["field_sources"]
+        _expect(
+            credential["needs_review"] == (status in {"incomplete", "conflict"}),
+            f"{item_path}.needs_review does not match verification status",
+        )
+        _expect(bool(conflicts) == (status == "conflict"), f"{item_path}.conflicts status mismatch")
+        _expect(
+            {name for name, value in fields.items() if value} == sources.keys(),
+            f"{item_path}.field_sources must cover populated fields",
+        )
+        if credential["source"] == "none":
+            _expect(
+                len(credentials) == 1
+                and credential["credential_type"] == credential["card_side"] == "unknown"
+                and status == "incomplete"
+                and not sources,
+                f"{item_path} must be an unknown credential placeholder",
+            )
+        if "bbox" in credential:
+            _validate_bbox(credential["bbox"], width, height, f"{item_path}.bbox")
+        for name, entries in sources.items():
+            _expect(bool(entries), f"{item_path}.field_sources.{name} must contain evidence")
+            for entry in entries:
+                if "bbox" in entry:
+                    _validate_bbox(
+                        entry["bbox"], width, height, f"{item_path}.field_sources.{name}.bbox"
+                    )
+        for name, entries in conflicts.items():
+            _expect(
+                name in fields
+                and fields[name] is None
+                and len({item["value"] for item in entries}) >= 2,
+                f"{item_path}.conflicts.{name} requires a null field and distinct candidates",
+            )
+            for entry in entries:
+                if "bbox" in entry:
+                    _validate_bbox(
+                        entry["bbox"], width, height, f"{item_path}.conflicts.{name}.bbox"
+                    )
+
+
 def _validate_page(page: Any, page_index: int) -> int:
     path = f"data.doc_recognize_result[{page_index}]"
     _expect(isinstance(page, dict), f"{path} must be an object")
@@ -80,6 +136,7 @@ def _validate_page(page: Any, page_index: int) -> int:
     _expect(isinstance(width, int) and width > 0, f"{path}.image_width must be positive")
     _expect(isinstance(height, int) and height > 0, f"{path}.image_height must be positive")
     _expect(isinstance(page.get("parse_time"), (int, float)), f"{path}.parse_time must be numeric")
+    _validate_credentials(page, width, height, path)
 
     details = page.get("document_details")
     references = page.get("content_references")

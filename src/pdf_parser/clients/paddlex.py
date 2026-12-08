@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -33,9 +34,21 @@ class PaddleXClient:
             raise PaddleXError(f"PaddleX 健康检查失败：{exc}") from exc
         return self._decode_response(response, context="PaddleX 健康检查")
 
-    async def parse_pdf_page(self, page_pdf: bytes, page_num: int) -> dict[str, Any]:
+    async def parse_pdf_page(
+        self,
+        page_pdf: bytes,
+        page_num: int,
+        *,
+        layout_threshold: float | None = None,
+        on_retry: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
         pages = await self._parse_pdf_pages(
-            page_pdf, first_page=page_num, page_count=1, include_error_message=True
+            page_pdf,
+            first_page=page_num,
+            page_count=1,
+            layout_threshold=layout_threshold,
+            on_retry=on_retry,
+            include_error_message=layout_threshold is None,
         )
         return pages[0]
 
@@ -47,7 +60,14 @@ class PaddleXClient:
         )
 
     async def _parse_pdf_pages(
-        self, pdf: bytes, *, first_page: int, page_count: int, include_error_message: bool
+        self,
+        pdf: bytes,
+        *,
+        first_page: int,
+        page_count: int,
+        include_error_message: bool,
+        layout_threshold: float | None = None,
+        on_retry: Callable[[], None] | None = None,
     ) -> list[dict[str, Any]]:
         if page_count == 1:
             context = f"第 {first_page} 页"
@@ -60,24 +80,14 @@ class PaddleXClient:
             "file": base64.b64encode(pdf).decode("ascii"),
             "fileType": 0,
             "useLayoutDetection": self.settings.use_layout_detection,
-            "layoutThreshold": self.settings.layout_threshold,
+            "layoutThreshold": self.settings.layout_threshold
+            if layout_threshold is None
+            else layout_threshold,
             "visualize": False,
             "logId": log_id,
         }
 
-        retryer = AsyncRetrying(
-            stop=stop_after_attempt(self.settings.retries + 1),
-            wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-            retry=retry_if_exception_type((httpx.TransportError, httpx.TimeoutException)),
-            reraise=True,
-        )
-        try:
-            async for attempt in retryer:
-                with attempt:
-                    response = await self._client.post(self.settings.inference_url, json=payload)
-        except (httpx.TransportError, httpx.TimeoutException) as exc:
-            safe_message = f"{context}请求 PaddleX 失败"
-            raise PaddleXError(f"{safe_message}：{exc}", safe_message=safe_message) from exc
+        response = await self._post(payload, context=context, on_retry=on_retry)
 
         body = self._decode_response(response, context=context)
         error_code = body.get("errorCode")
@@ -112,37 +122,32 @@ class PaddleXClient:
             raise PaddleXError(f"{context}：PaddleX 返回的 JSON 顶层不是对象")
         return body
 
-    async def parse_image(self, image: bytes) -> dict[str, Any]:
+    async def parse_image(
+        self,
+        image: bytes,
+        *,
+        layout_threshold: float | None = None,
+        on_retry: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
         """Parse one image through the PaddleX layout-parsing service."""
         payload = {
             "file": base64.b64encode(image).decode("ascii"),
             "fileType": 1,
             "useLayoutDetection": self.settings.use_layout_detection,
-            "layoutThreshold": self.settings.layout_threshold,
+            "layoutThreshold": self.settings.layout_threshold
+            if layout_threshold is None
+            else layout_threshold,
             "visualize": False,
             "logId": "pdf-parser-image",
         }
-        retryer = AsyncRetrying(
-            stop=stop_after_attempt(self.settings.retries + 1),
-            wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-            retry=retry_if_exception_type((httpx.TransportError, httpx.TimeoutException)),
-            reraise=True,
-        )
-        try:
-            async for attempt in retryer:
-                with attempt:
-                    response = await self._client.post(self.settings.inference_url, json=payload)
-        except (httpx.TransportError, httpx.TimeoutException) as exc:
-            raise PaddleXError(
-                f"Image request to PaddleX failed: {exc}",
-                safe_message="Image request to PaddleX failed",
-            ) from exc
-
         context = "image"
+        response = await self._post(payload, context=context, on_retry=on_retry)
         body = self._decode_response(response, context=context)
         error_code = body.get("errorCode")
         if response.status_code != 200 or error_code != 0:
-            message = body.get("errorMsg") or f"HTTP {response.status_code}"
+            message = _remote_error_status(response, error_code)
+            if layout_threshold is None:
+                message = body.get("errorMsg") or f"HTTP {response.status_code}"
             raise PaddleXError(
                 f"Image parsing failed: {message}",
                 safe_message=f"Image parsing failed: {_remote_error_status(response, error_code)}",
@@ -159,6 +164,30 @@ class PaddleXClient:
                 f"Image response count mismatch: expected 1, received {len(results)}"
             )
         return results[0]
+
+    async def _post(
+        self, payload: dict[str, Any], *, context: str, on_retry: Callable[[], None] | None
+    ) -> httpx.Response:
+        retryer = AsyncRetrying(
+            stop=stop_after_attempt(self.settings.retries + 1),
+            wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
+            retry=retry_if_exception_type((httpx.TransportError, httpx.TimeoutException)),
+            reraise=True,
+        )
+        try:
+            async for attempt in retryer:
+                if on_retry is not None and attempt.retry_state.attempt_number > 1:
+                    on_retry()
+                with attempt:
+                    return await self._client.post(self.settings.inference_url, json=payload)
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            safe_message = (
+                "Image request to PaddleX failed"
+                if context == "image"
+                else f"{context}请求 PaddleX 失败"
+            )
+            raise PaddleXError(f"{safe_message}：{exc}", safe_message=safe_message) from exc
+        raise AssertionError("PaddleX retryer issued no request")
 
 
 def _remote_error_status(response: httpx.Response, error_code: Any) -> str:

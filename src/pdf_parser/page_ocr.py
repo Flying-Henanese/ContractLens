@@ -7,12 +7,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
 from uuid import uuid4
 
 import httpx
 
-from pdf_parser._async import gather_cancel_on_failure
+from pdf_parser._async import finish_in_thread, gather_cancel_on_failure
 from pdf_parser.clients.systemone import SystemOneClient
 from pdf_parser.clients.vlm import VlmOcrClient
 from pdf_parser.config import Settings
@@ -21,7 +20,6 @@ from pdf_parser.ingestion.pdf import count_pdf_pages, render_pdf_page
 from pdf_parser.models import PageLabel, PageOcrContent
 
 _LOGGER = logging.getLogger("uvicorn.error.pdf_parser.page_ocr")
-_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -38,6 +36,8 @@ class _PageOcrMetrics:
     classifier_retries: int = 0
     ocr_retries: int = 0
     blank_results: int = 0
+    classification_ms: float = 0
+    ocr_ms: float = 0
 
     def retry_classification(self) -> None:
         self.classifier_retries += 1
@@ -57,18 +57,24 @@ class PageOcrEnhancer:
         self.metrics = _PageOcrMetrics()
         self.request_id = uuid4().hex
 
-    async def recognize_document(self, path: Path, *, is_image: bool) -> dict[int, PageOcrResult]:
+    async def recognize_document(
+        self,
+        path: Path,
+        *,
+        is_image: bool,
+        on_classified: Callable[[int, list[PageLabel]], None] | None = None,
+    ) -> dict[int, PageOcrResult]:
         started = time.perf_counter()
         page_count = 0
         results: dict[int, PageOcrResult] = {}
         try:
-            page_count = 1 if is_image else await _finish_in_thread(lambda: count_pdf_pages(path))
+            page_count = 1 if is_image else await finish_in_thread(lambda: count_pdf_pages(path))
             pending = iter(range(1, page_count + 1))
 
             async def consume_pages() -> None:
                 for page_num in pending:
                     results[page_num] = await self._recognize_page(
-                        path, page_num, is_image=is_image
+                        path, page_num, is_image=is_image, on_classified=on_classified
                     )
 
             workers = min(
@@ -82,7 +88,8 @@ class PageOcrEnhancer:
             metrics = self.metrics
             _LOGGER.info(
                 "page_ocr request_id=%s pages=%d classified=%d hits=%d ocr_calls=%d "
-                "classifier_retries=%d ocr_retries=%d blank_results=%d elapsed_ms=%.1f",
+                "classifier_retries=%d ocr_retries=%d blank_results=%d classification_ms=%.1f "
+                "ocr_ms=%.1f elapsed_ms=%.1f",
                 self.request_id,
                 page_count,
                 metrics.classified,
@@ -91,13 +98,22 @@ class PageOcrEnhancer:
                 metrics.classifier_retries,
                 metrics.ocr_retries,
                 metrics.blank_results,
+                metrics.classification_ms,
+                metrics.ocr_ms,
                 (time.perf_counter() - started) * 1000,
             )
 
-    async def _recognize_page(self, path: Path, page_num: int, *, is_image: bool) -> PageOcrResult:
+    async def _recognize_page(
+        self,
+        path: Path,
+        page_num: int,
+        *,
+        is_image: bool,
+        on_classified: Callable[[int, list[PageLabel]], None] | None,
+    ) -> PageOcrResult:
         async with self.render_slots:
             started = time.perf_counter()
-            classification_jpeg, ocr_jpeg = await _finish_in_thread(
+            classification_jpeg, ocr_jpeg = await finish_in_thread(
                 lambda: self._prepare_page(path, page_num, is_image=is_image)
             )
             render_ms = (time.perf_counter() - started) * 1000
@@ -109,7 +125,10 @@ class PageOcrEnhancer:
                 on_retry=self.metrics.retry_classification,
             )
             classification_ms = (time.perf_counter() - started) * 1000
+        self.metrics.classification_ms += classification_ms
         self.metrics.classified += 1
+        if on_classified is not None:
+            on_classified(page_num, labels)
         _LOGGER.info(
             "page_ocr request_id=%s page=%d render_ms=%.1f classification_ms=%.1f labels=%d",
             self.request_id,
@@ -128,11 +147,13 @@ class PageOcrEnhancer:
             text = await self.ocr.recognize_page(
                 _image_url(ocr_jpeg), page_num=page_num, on_retry=self.metrics.retry_ocr
             )
+        ocr_ms = (time.perf_counter() - started) * 1000
+        self.metrics.ocr_ms += ocr_ms
         _LOGGER.info(
             "page_ocr request_id=%s page=%d ocr_ms=%.1f",
             self.request_id,
             page_num,
-            (time.perf_counter() - started) * 1000,
+            ocr_ms,
         )
         if not text.strip():
             self.metrics.blank_results += 1
@@ -160,21 +181,3 @@ class PageOcrEnhancer:
 
 def _image_url(jpeg: bytes) -> str:
     return f"data:image/jpeg;base64,{base64.b64encode(jpeg).decode('ascii')}"
-
-
-async def _finish_in_thread(work: Callable[[], _T]) -> _T:
-    task = asyncio.create_task(asyncio.to_thread(work))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        # The upload directory must outlive a worker that still needs the input.
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not task.cancelled():
-            task.exception()
-        raise

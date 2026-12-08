@@ -12,7 +12,7 @@ import httpx
 from pdf_parser.clients._id_card_http import post_json, validate_endpoint
 from pdf_parser.config import Settings
 from pdf_parser.errors import SystemOneError
-from pdf_parser.models import PageLabel
+from pdf_parser.models import CredentialSide, PageLabel
 
 _LOGGER = logging.getLogger(__name__)
 _CRITERIA = {
@@ -49,6 +49,43 @@ _PAGE_QUESTIONS: dict[PageLabel, dict[str, str | dict[str, str]]] = {
     },
 }
 
+_VISIBILITY_QUESTIONS = {
+    "visible_front": {
+        "type": "choice",
+        "instructions": (
+            "只看当前图像，判断是否可见中国大陆居民身份证完整或大部分人像面"
+            "（人像和姓名、号码等卡面信息）。忽略证件标题、单独头像和普通正文。"
+        ),
+        "criteria": {"yes": "实际可见身份证人像面", "no": "当前图像看不见该卡面"},
+    },
+    "visible_back": {
+        "type": "choice",
+        "instructions": (
+            "只看当前图像，判断是否可见中国大陆居民身份证完整或大部分国徽面"
+            "（包含独立卡面的国徽、签发机关、有效期限等信息）。忽略正文提及、盖章及省略国徽面的证件。"
+        ),
+        "criteria": {"yes": "实际可见身份证国徽面", "no": "当前图像看不见该卡面"},
+    },
+    "credential_subtype": {
+        "type": "choice",
+        "instructions": "仅就当前图像可见的实体身份证件选择类别。",
+        "criteria": {
+            "mainland": "大陆居民身份证",
+            "offshore": "护照、台胞证或其他境外证件",
+            "mixed": "同时可见大陆及境外身份证件",
+            "unknown": "没有实体身份证件或类别不清楚",
+        },
+    },
+    "multiple": {
+        "type": "choice",
+        "instructions": (
+            "判断是否可见多份不同的身份证件。同一身份证的正反面算一份。毕业证和营业执照不计。"
+        ),
+        "criteria": {"yes": "可见多份不同的实体身份凭证", "no": "可确认至多一份或无法判断有多份"},
+    },
+}
+
+
 IdCardChoice = Literal["id_card", "id_card_offshore"]
 
 
@@ -58,6 +95,19 @@ class IdCardClassification:
     confidence: float
 
 
+@dataclass(frozen=True)
+class CredentialVisibility:
+    front: bool | None
+    back: bool | None
+    subtype: str
+    multiple: bool
+
+    def uncovered(self, sides: set[CredentialSide]) -> bool:
+        return (self.front is True and "front" not in sides) or (
+            self.back is True and "back" not in sides
+        )
+
+
 class SystemOneClient:
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self.settings = settings
@@ -65,7 +115,9 @@ class SystemOneClient:
         self.endpoint = settings.systemone_endpoint.strip()
         validate_endpoint(self.endpoint, "PDF_PARSER_SYSTEMONE_ENDPOINT", SystemOneError)
 
-    async def classify(self, image: str) -> IdCardClassification | None:
+    async def classify(
+        self, image: str, *, on_retry: Callable[[], None] | None = None
+    ) -> IdCardClassification | None:
         request_id = str(uuid4())
         started_at = time.perf_counter()
         payload = {
@@ -89,6 +141,7 @@ class SystemOneClient:
             error_type=SystemOneError,
             timeout=self.settings.systemone_timeout_seconds,
             retries=min(self.settings.retries, 1),
+            on_retry=on_retry,
         )
         answers = body.get("answers")
         answer = answers.get("doc_type") if isinstance(answers, dict) else None
@@ -116,6 +169,53 @@ class SystemOneClient:
         if choice in ("id_card", "id_card_offshore") and confidence >= threshold:
             return IdCardClassification(choice, float(confidence))
         return None
+
+    async def classify_credential_visibility(
+        self, image: str, *, page_num: int, on_retry: Callable[[], None]
+    ) -> CredentialVisibility:
+        service = f"第 {page_num} 页 systemone 证件可见面细查"
+        body = await post_json(
+            self.client,
+            self.endpoint,
+            {
+                "model": self.settings.systemone_model,
+                "request_id": str(uuid4()),
+                "state": "这是 PDF 或图像文档的一张完整页面，请独立判断每一种证件是否出现在页中。",
+                "images": [image],
+                "questions": _VISIBILITY_QUESTIONS,
+            },
+            service=service,
+            error_type=SystemOneError,
+            timeout=self.settings.page_ocr_classification_timeout_seconds,
+            retries=min(self.settings.retries, 1),
+            on_retry=on_retry,
+        )
+        answers = body.get("answers")
+        votes: dict[str, str] = {}
+        for key, question in _VISIBILITY_QUESTIONS.items():
+            answer = answers.get(key) if isinstance(answers, dict) else None
+            choice = answer.get("choice") if isinstance(answer, dict) else None
+            confidence = answer.get("confidence") if isinstance(answer, dict) else None
+            if (
+                not isinstance(choice, str)
+                or choice not in question["criteria"]
+                or (type(confidence) not in (int, float) or not 0 <= confidence <= 1)
+            ):
+                raise SystemOneError(f"{service}响应格式无效")
+            threshold = (
+                max(0.9, self.settings.page_ocr_identity_threshold)
+                if key == "multiple"
+                else (self.settings.page_ocr_identity_threshold)
+            )
+            if confidence >= threshold:
+                votes[key] = choice
+        side_votes = {"yes": True, "no": False}
+        return CredentialVisibility(
+            front=side_votes.get(votes.get("visible_front", "")),
+            back=side_votes.get(votes.get("visible_back", "")),
+            subtype=votes.get("credential_subtype", "unknown"),
+            multiple=votes.get("multiple") == "yes",
+        )
 
     async def classify_page(
         self, image: str, *, page_num: int, on_retry: Callable[[], None]
