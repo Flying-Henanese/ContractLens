@@ -12,7 +12,7 @@
 或子图 OCR。第 7 页一次低阈值回查补齐双面，身份证号码逐位吻合，背面有效期限仍有差异。
 87 页基线在 `e9a9a7f` 上用时 80.93 秒，`f0818d5` 开启补读用时 86.52 秒，两个请求
 均 HTTP 200 且通过输出契约。补读只触发一页。布局、分类和 OCR 分阶段耗时见
-[补读计划](../plans/active/2026-12-08-credential-ocr-fallback.md)。
+[补读验收报告](../reports/investigations/2026-12-08-credential-ocr-fallback-validation.md)。
 
 ## 2026-12-07 T4 CUDA 页级 OCR 隔离验证
 
