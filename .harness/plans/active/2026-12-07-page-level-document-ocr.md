@@ -82,6 +82,11 @@ blocked_by: []
 2. **按原顺序兼容返回片段。** 在第一阶段接口确认时预先对齐二期扩展位（建议固定 `type: "text"`、`source: "ocr"`，增加可选 `document_type: "id_card" | "certificate"`，普通文字用无 `document_type` 的文本元素承接，避免二期改动 `type` 导致破坏性变更）。拼接所有 `text` 字段须得到第一阶段确认口径后的整页 OCR 原文（包括换行）。边界、归属或类型不明确时，保留第一阶段的单条整页文本。
 3. **验证图文混排和字段交错。** 如果阅读顺序不足以确定边界，再评估 PaddleX 文本定位（`spotting`）作为坐标证据；需先在 T4 实测版本支持、单页耗时/token 上限与坐标质量作为评估否决条件，且未经明确要求不修改 `paddleocr-server/` 配置。 [PaddleOCR-VL Pipeline 参数](https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/PaddleOCR-VL.md)
 
+2026-12-09 离线试切已通过技术第 5／9 页脱敏结构对照。两页分别输出身份证双面和毕业证三个
+标记片段，原序使用 `"".join(item.text for item in page_ocr_contents)` 可逐字恢复整页 OCR 原文。
+生产接入待决定，真实页分段边界的逐字人工核对仍待完成。
+[阶段 2 实施及验收](2026-12-09-credential-ocr-implementation.md#2-小范围试验文本分段先过下游门控再决定是否试切)
+
 ## 验证与验收
 
 | 验证项 | 自动化用例与通过条件 |

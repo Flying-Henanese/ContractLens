@@ -4,6 +4,7 @@ owner: Codex
 created: 2026-12-09
 updated: 2026-12-09
 scope:
+  - src/pdf_parser/normalization/credential_segments.py
   - src/pdf_parser/normalization/credentials.py
   - src/pdf_parser/credential_fallback.py
   - src/pdf_parser/normalization/credential_crops.py
@@ -17,6 +18,7 @@ scope:
   - .env.template
   - .env.ascend.template
   - tests/test_credential_valid_period.py
+  - tests/test_credential_segments.py
   - tests/test_page_ocr.py
   - tests/test_container_config.py
   - tests/test_harness.py
@@ -94,8 +96,8 @@ blocked_by: []
 
 ### 2. 小范围试验文本分段（先过下游门控，再决定是否试切）
 
-- [ ] **前置 Go/No-Go 门控（下游消费对照）**：使用 T4 基线产出的**技术第 9 页与第 5 页**（两页均为身份证 + 证书混排页）在内存核对现有 `page_credentials`、`page_ocr_contents` 与常规 `document_content`，向下游确认是否已满足消费需求。**若下游确认无需独立片段，本阶段直接退出**，记录结论并以整页 OCR 原文为正式交付，不再投入试切代码。
-- [ ] **定死分段契约后开展最小范围离线试切（仅门控通过时执行）**：
+- [x] **前置 Go/No-Go 门控（下游消费对照）**：在内存核对 T4 技术样本第 5／9 页的三个输出字段。用户查看合成响应预览和拼接契约后，确认推进独立证件片段的离线试切。
+- [x] **定死分段契约后开展最小范围离线试切（仅门控通过时执行）**：
   - **无损拼接与补读解耦**：按原文精确字符偏移切片，显式约定 **`"".join(item.text for item in page_ocr_contents) == raw_text`**（换行符归属对应切片，禁止生成空字符串 `""` 切片）；若后续接入运行时，须确保 [credential_fallback.py](../../../src/pdf_parser/credential_fallback.py) 直接消费分段前原文或改用 `"".join(...)`，避免现行 `"\n".join(...)` 在切片边界插入额外空行。
   - **边界与回退规则**：仅在 `page_labels` 命中对应类型时允许切出该类型片段；仅处理标题和相邻字段能唯一确定且在原文中连续的整行片段；允许身份证正反面被证书隔开时分别输出为独立 `document_type="id_card"` 切片，普通页眉/正文切片省略 `document_type`；`electronic_credential` 页暂不切分；行内左右交错、归属不清或无法按 `"".join` 逐字拼回原文时，整体回退为单条整页原文。
   - **离线对照集**：覆盖真实技术第 9 页、第 5 页，以及合成的边界清楚、正反面被证书隔开、左右交错、同类多份、页级误报纯正文提及和同页混排夹杂正文提及用例。
@@ -176,6 +178,25 @@ blocked_by: []
 - 2026-12-09 在内存中复现商务第 7 页旧参照只提取到一端日期，完整解析得到两端且通过有效期规则，无告警。本次本地复核未取得第二个引擎的独立一致读数，现网裁图读数将在发布验收时另行比对。
 - 2026-12-09 用户确认后推送 `origin/codex/ascend-npu-colocated` 至 `1c58e67`。T4 工作区通过预检，从 `f0818d5` 快进至 `1c58e67`，统一 CUDA Compose 的三个容器均健康，沿用现有镜像。模型为 `PaddleOCR-VL-1.8-0.9B`，布局为 `PP-DocLayoutV4`。
 - 2026-12-09 T4 常规 CLI 契约通过。商务第 6 页零额外调用，第 7 页一次 `0.4` 回查和两次子图 OCR 补齐双面，有效期两端与独立 OCR 参照一致，零告警。技术第 9 页开关两态各恢复一次，均保留双面及毕业证证据。技术 47 页耗时 33.111 秒，商务 87 页关闭和开启补读分别耗时 81.970 和 81.611 秒。全部网关请求均 HTTP 200，结果契约和页序检查通过。 [T4 验收记录](../../operations/remote-state.md#2026-12-09-t4-cuda-证件-ocr-阶段-1)
+- 2026-12-09 阶段 2 在 T4 基线 `1c58e67` 上复跑完整 47 页技术样本。`parse-split` 开启页级 OCR 和按需补读，关闭旧证件子图增强。HTTP 200，耗时 33.229 秒，页序和严格结果契约通过。本地 Harness、Ruff 格式、Ruff 静态检查和全量 Pytest（208 项）通过。
+
+  | 原件页 | `page_labels` | `page_credentials` | `page_ocr_contents` | `document_content` |
+  | --- | --- | --- | --- | --- |
+  | 5 | `id_card`、`certificate` | 人像面 6 字段、国徽面 2 字段 | 1 条整页文本（349 字符），有身份证双面及毕业证内容 | 有毕业证内容 |
+  | 9 | `id_card`、`certificate` | 人像面 6 字段、国徽面 2 字段 | 1 条整页文本（332 字符），有身份证双面及毕业证内容 | 有毕业证内容 |
+
+  两页的结构化双面均来自 `page_ocr`，状态为 `single_read_unverified`，`needs_review=false`，无单面 `bbox`。整页文本均未设置 `document_type`。两个文本通道均检出毕业证标题、毕业表述、学业信息和证书编号标签。此次用文本标志核对内容覆盖，未做逐字真值核验。脱敏统计见本地 `output/smoke/t4-credential-ocr-stage2-baseline-2026-12-09.json`。
+- 2026-12-09 用户确认推进离线试切。实现提交 `ee185a3` 提供纯文本分段入口
+  `segment_credential_text(raw_text, page_labels)`，用原文偏移构造现有 `PageOcrContent`。
+  评审后补齐了空字段、正文提及、证书尾部普通通知和行内交错的回归用例。六类合成场景及电子证照、
+  标签门控、空输入等边界均通过（22 项专项测试）。Harness、Ruff 格式与静态检查通过，
+  全量 Pytest 为 230 项通过。
+- 2026-12-09 以 T4 `1c58e67` 的完整 47 页技术响应复核最终分段。网关返回 HTTP 200，33.379 秒，
+  结果契约和页序通过。第 5 页依次切出国徽面、人像面、毕业证，第 9 页依次切出人像面、
+  国徽面、毕业证。两页各有三条标记片段和三条普通文本，均可逐字拼回原文且无空切片。
+  将卡面单独提取后的字段与基线 `page_credentials` 比较，两页双面均逐字段一致。两个毕业证
+  片段均保留标题、毕业表述、学业信息和证书编号标签。真实页以脱敏结构核验，未完成逐字人工真值
+  核对。脱敏统计见本地 `output/smoke/t4-credential-ocr-stage2-segments-2026-12-09.json`。
 
 ## 意外发现
 
@@ -187,6 +208,9 @@ blocked_by: []
 
 - **阶段 1 分离提交与部署基线**：运行时代码/测试/`README.md`/`docs/api.md` 与 12-08 遗留 `.harness/` 文档分两笔独立提交，推送后按统一 Compose 更新 T4（不重建镜像）并补全常规 CLI 与第 6/7 页烟测。
 - **阶段 2 门控优先与无损拼接**：先以下游对第 9 页和第 5 页现有输出的消费确认为 Go/No-Go 门控；若推进试切，定死 `"".join` 无损拼接并与补读链路解耦，歧义或收益不足时交付整页原文。
+- **阶段 2 离线实现边界**：只识别行边界与局部字段均有证据的片段。识别时允许归一化匹配，
+  切片始终取自原文。真实页证件前后无明确归属的文字保留为普通片段。等待用户决定是否另开
+  HTTP 接入任务，接入前仍需人工确认真实页边界。
 - **阶段 3 按「方案 1 → 方案 2」渐进推进，暂缓方案 3**：
   - 阶段 3A（方案 1）先仅复核已有明确单面 `bbox` 的单读 `valid_period`，零短路改动、零二次补读，优先打通共用接口、高分辨率裁图转码、字段级证据模型与 `validate_result.py` 新契约；
   - 阶段 3B（方案 2）在 3A 验收且契约获下游确认后启动，先离线验证 `0.5` 单请求合问面别+有效期准确率，再接入生产短路前定位与不一致单图补读，严防同错反升级为 `cross_checked`；
@@ -200,4 +224,5 @@ blocked_by: []
 ## 结果总结
 
 阶段 1 已验收。T4 运行 `1c58e67`，常规 CLI、关键页开关对照和 47／87 页全量回归均通过。
-阶段 2 等待下游消费确认。阶段 3A 和 3B 等待各自的实施与验收门控。
+阶段 2 已完成基线对照和离线试切，等待用户决定是否另开 HTTP 接入任务。
+阶段 3A 和 3B 等待各自的实施与验收门控。
