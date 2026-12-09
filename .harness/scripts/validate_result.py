@@ -69,18 +69,41 @@ def _validate_credentials(page: dict[str, Any], width: int, height: int, path: s
             _expect(
                 credential["credential_type"] == "mainland_id_card"
                 and credential["card_side"] == "back"
-                and "bbox" in credential
-                and status == "single_read_unverified"
-                and verifications.keys() == {"valid_period"}
-                and bool(fields.get("valid_period")),
-                f"{item_path}.field_verifications requires a located single-read validity period",
+                and verifications.keys() == {"valid_period"},
+                f"{item_path}.field_verifications requires a mainland back validity period",
             )
+            decision = verifications["valid_period"]["decision"]
+            if decision in {"unlocated", "ambiguous"}:
+                _expect(
+                    "bbox" not in credential
+                    and status == "single_read_unverified"
+                    and credential["source"] == "page_ocr"
+                    and bool(fields.get("valid_period")),
+                    f"{item_path}.field_verifications requires an unlocated page OCR candidate",
+                )
+            elif status == "conflict":
+                _expect(
+                    decision == "mismatch"
+                    and "bbox" in credential
+                    and conflicts.keys() == {"valid_period"}
+                    and {item["source"] for item in conflicts["valid_period"]}
+                    == {"page_ocr", "crop_ocr"},
+                    f"{item_path}.field_verifications requires a located validity-period conflict",
+                )
+            else:
+                _expect(
+                    "bbox" in credential
+                    and status == "single_read_unverified"
+                    and bool(fields.get("valid_period")),
+                    f"{item_path}.field_verifications requires a located single-read period",
+                )
         _expect(
             credential["needs_review"]
             == (
                 status in {"incomplete", "conflict"}
                 or any(
-                    item["decision"] in {"mismatch", "unclear"} for item in verifications.values()
+                    item["decision"] in {"mismatch", "unclear", "ambiguous"}
+                    for item in verifications.values()
                 )
             ),
             f"{item_path}.needs_review does not match OCR and visual verification",

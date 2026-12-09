@@ -205,6 +205,52 @@ def test_result_validator_enforces_review_for_ocr_and_visual_decisions(
             validator.validate(payload)
 
 
+@pytest.mark.parametrize("decision", ["ambiguous", "unlocated", "mismatch"])
+def test_result_validator_checks_visual_attribution_and_conflict(decision):
+    validator = _load_validator()
+    payload = _valid_payload()
+    conflict = decision == "mismatch"
+    bbox = [5, 10, 80, 60]
+    credential = {
+        "credential_type": "mainland_id_card",
+        "card_side": "back",
+        "source": "mixed" if conflict else "page_ocr",
+        "fields": {
+            "issuing_authority": "测试机构",
+            "valid_period": None if conflict else "2020-01-01-长期",
+        },
+        "field_sources": {"issuing_authority": [{"source": "page_ocr"}]},
+        "validation": {"status": "incomplete" if conflict else "unapplicable"},
+        "verification_status": "conflict" if conflict else "single_read_unverified",
+        "needs_review": decision != "unlocated",
+        "field_verifications": {"valid_period": {"decision": decision}},
+    }
+    if conflict:
+        credential["bbox"] = bbox
+        credential["conflicts"] = {
+            "valid_period": [
+                {"value": "2020-01-01-长期", "source": "page_ocr"},
+                {"value": "2021-01-01-长期", "source": "crop_ocr", "bbox": bbox},
+            ]
+        }
+        credential["field_verifications"]["valid_period"]["confidence"] = 0.95
+    else:
+        credential["field_sources"]["valid_period"] = [{"source": "page_ocr"}]
+    [page] = payload["data"]["doc_recognize_result"]
+    page.update(
+        page_labels=["id_card"],
+        page_ocr_contents=[{"text": "合成证件"}],
+        page_credentials=[credential],
+    )
+    validator.validate(payload)
+    if conflict:
+        credential["conflicts"]["valid_period"][1]["source"] = "page_ocr"
+    else:
+        credential["bbox"] = bbox
+    with pytest.raises(validator.ContractValidationError, match="field_verifications"):
+        validator.validate(payload)
+
+
 @pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])
 def test_result_validator_rejects_incorrect_offshore_reference_token(token):
     validator = _load_validator()

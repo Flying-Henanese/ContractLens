@@ -139,10 +139,10 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 | `fields` | 正面包括姓名、性别、民族、出生日期、住址和身份证号码，背面包括签发机关和有效期限。字段缺失、无效或冲突时对应值为 `null` |
 | `field_sources` | 各字段的证据列表。每项包含 `source`，子图来源可带 `bbox` |
 | `validation` | 字段验证状态及告警代码，包括身份证号码校验、生日或性别不符、`invalid_valid_period`（有效期限无效）和 `valid_period_issue_age_mismatch`（签发年龄与期限档位不符） |
-| `verification_status` | `single_read_unverified`（单次有效读数）、`cross_checked`（有跨来源核对一致的字段）、`incomplete`（字段不足或类型待核）或 `conflict`（有效读数冲突） |
-| `needs_review` | OCR 状态为 `incomplete` 或 `conflict`，或任一字段的视觉判定为 `mismatch` 或 `unclear` 时为 `true` |
+| `verification_status` | `single_read_unverified`（单次有效读数或读数尚未通过独立核对）、`cross_checked`（有跨来源核对一致的字段）、`incomplete`（字段不足或类型待核）或 `conflict`（有效读数冲突） |
+| `needs_review` | OCR 状态为 `incomplete` 或 `conflict`，或任一字段的视觉证据为 `mismatch`、`unclear` 或 `ambiguous` 时为 `true` |
 | `conflicts` | 可选。按冲突字段记录各候选值、来源及可用坐标 |
-| `field_verifications` | 可选。按字段记录视觉判定 `decision`（`match`、`mismatch`、`unclear`）及模型的 `confidence`（0 至 1）。一期仅输出 `valid_period` |
+| `field_verifications` | 可选，仅输出 `valid_period`。`match`、`mismatch`、`unclear` 附带模型 `confidence`（0 至 1）。`unlocated` 和 `ambiguous` 表示裁图归属结果，省略 `confidence` |
 
 大陆二代居民身份证的有效期限须为 5 年、10 年、20 年或长期。签发年份须在 2004 年至当年之间。
 固定期限的到期月日应与签发月日一致。2 月 29 日签发且到期年为平年时，到期日为 2 月 28 日。
@@ -170,20 +170,29 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 `PDF_PARSER_PAGE_OCR_CREDENTIAL_VERIFICATION_ENABLED`（默认 `false`）。显式开启时须同时
 启用页级 OCR 和证件按需补读，否则返回 HTTP 400。仅通过环境变量开启时，功能随补读生效。
 
-补读完成后，网关只对有明确单面 `bbox`、有效期限非空、OCR 状态为 `single_read_unverified`
-的大陆居民身份证国徽面调用一次逻辑复核。为避开将双面合框误作单面的情况，复核仅使用长短边比
-在 1.35 至 2.25 之间的裁图。systemone 使用已导出的高分辨率子图和 OCR 候选值
-做视觉比对。`match` 只提供辅助证据，`mismatch` 和 `unclear` 要求人工复核。
-三种判定均保留 OCR 字段值、来源和卡面级 `verification_status`。关闭或跳过复核时省略
-`field_verifications`，并仅由 OCR 状态决定 `needs_review`。
+当整页 OCR 已读齐、国徽面有效期限只有一个有效读数、且首轮布局已导出候选裁图时，网关在返回前
+用单次 systemone 请求同时判断每张裁图的面别和有效期限。恰有一张高置信国徽面且没有双卡合框时，
+返回该面的 `bbox` 和字段判定。任何 `both` 判定、多个高置信国徽面或已知同页有多份身份证时，
+国徽面标为 `ambiguous` 并进入人工复核。没有唯一国徽面且未发现归属歧义，或裁图数超过上限时，
+返回 `unlocated`，保留原 OCR 候选。无首轮裁图时跳过该定位流程。
+
+唯一定位且视觉 `mismatch` 时，只补读该张国徽面一次。同框已由证件子图增强完成 OCR 时直接复用。
+补读取得不同的合法有效期限时，`fields.valid_period` 置空，两条读数写入 `conflicts.valid_period`。
+读数相同、为空、非法或无法唯一解析为国徽面时，保留原候选和 `mismatch`，继续人工复核。
+`unclear` 也进入人工复核。`match` 提供辅助证据。`match`、`unclear` 和归属状态均不触发单图补读。
+
+按需补读已定位单面 `bbox` 后，仍只对单读国徽面做一次有效期限视觉比对，裁图长短边比须在
+1.35 至 2.25 之间。`needs_review` 由 OCR 的 `incomplete`、`conflict` 与视觉的 `mismatch`、
+`unclear`、`ambiguous` 决定。关闭或跳过复核时省略 `field_verifications`。
 
 | 配置 | 默认值与行为 |
 | --- | --- |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_IMAGE_SIDE` | RGB JPEG 最长边 1024 像素，小图保留原尺寸 |
-| `PDF_PARSER_PAGE_OCR_VERIFICATION_THRESHOLD` | 0.75，低于阈值统一记为 `unclear`，保留原置信度 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_THRESHOLD` | 0.75，用于定位单背面及判定有效期限。低置信字段判定记为 `unclear`，保留原置信度。`both` 始终阻止唯一定位 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_TIMEOUT_SECONDS` | 10 秒，含传输重试 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_RETRIES` | 1 次传输重试，可设为 0 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_PAGES` | 每文档默认最多 8 个复核页，独立于补读回查上限。超出上限的页跳过复核 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_CROPS_PER_PAGE` | 首轮布局每页最多核对 4 张裁图。超限页跳过整组裁图并返回 `unlocated`。设为 0 时仅复核按需补读已定位的单面 |
 
 复核请求失败或响应不符合协议时，整份请求返回 HTTP 502。文档处理超时返回 HTTP 504。
 

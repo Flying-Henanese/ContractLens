@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     page_ocr_verification_timeout_seconds: float = Field(default=10, gt=0)
     page_ocr_verification_retries: int = Field(default=1, ge=0, le=1)
     page_ocr_verification_max_pages: int = Field(default=8, ge=0, le=100)
+    page_ocr_verification_max_crops_per_page: int = Field(default=4, ge=0, le=16)
 
     @property
     def inference_url(self) -> str:

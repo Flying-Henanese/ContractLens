@@ -472,6 +472,30 @@ def merge_reads(
     return regions
 
 
+def merge_valid_period_recheck(result: PageCredential, read: CredentialRead) -> None:
+    """Record the isolated recheck without overriding a visual mismatch."""
+    period = read.fields.get("valid_period")
+    original = result.fields.valid_period
+    assert original is not None
+    if not period:
+        return
+    result.source = "mixed"
+    sources = result.field_sources["valid_period"]
+    if period == original:
+        sources.append(read.evidence)
+        return
+    result.conflicts["valid_period"] = [
+        CredentialConflictValue(value=original, source=evidence.source, bbox=evidence.bbox)
+        for evidence in sources
+    ] + [
+        CredentialConflictValue(value=period, source=read.evidence.source, bbox=read.evidence.bbox)
+    ]
+    result.fields.valid_period = None
+    del result.field_sources["valid_period"]
+    result.verification_status = "conflict"
+    result.validation.status = "incomplete"
+
+
 def _check_issue_age(regions: list[CredentialRegion]) -> None:
     # Pair only a single front and back with common read evidence. Separate
     # crops on a page do not establish that the sides belong to the same card.

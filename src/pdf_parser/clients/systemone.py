@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import uuid4
 
 import httpx
@@ -92,6 +92,35 @@ _VERIFICATION_CRITERIA = {
 }
 
 
+class _ChoiceQuestion(TypedDict):
+    type: Literal["choice"]
+    instructions: str
+    criteria: dict[str, str]
+
+
+_CARD_FACE_QUESTION: _ChoiceQuestion = {
+    "type": "choice",
+    "instructions": (
+        "只看这张裁图，判断中国大陆实体居民身份证卡面的数目和面别，忽略本请求里的候选日期。"
+        "先看整张图，若存在两张或更多可辨识的卡面，即使同属一张身份证、同面重复、并排、上下排，"
+        "或只有一张卡面的日期清楚，均选 both。只有恰好一个可辨认卡面时才选 front 或 back。"
+        "忽略单独人像、印章、徽章、证书、普通正文提及和无法判定面别的局部碎片。"
+    ),
+    "criteria": {
+        "front": "仅有一个人像面，带人像和身份信息，无其他身份证卡面",
+        "back": "仅有一个国徽面，带国徽、证件标题、签发机关或有效期限，无其他身份证卡面",
+        "both": "可见两个或更多身份证卡面，包括正反并排或同一面重复",
+        "other": "无可确认的大陆实体居民身份证卡面",
+    },
+}
+
+_LOCATED_PERIOD_CRITERIA = {
+    "match": "唯一国徽面，目标字段清晰可辨，全部字符与候选值相同",
+    "mismatch": "唯一国徽面，目标字段清晰可辨，至少一处明确字符不同",
+    "unclear": "图中有多面、没有唯一国徽面，或有效期限无法辨认",
+}
+
+
 IdCardChoice = Literal["id_card", "id_card_offshore"]
 
 
@@ -112,6 +141,12 @@ class CredentialVisibility:
         return (self.front is True and "front" not in sides) or (
             self.back is True and "back" not in sides
         )
+
+
+@dataclass(frozen=True)
+class CredentialCropVerification:
+    card_face: str | None
+    valid_period: CredentialFieldVerification
 
 
 class SystemOneClient:
@@ -231,6 +266,64 @@ class SystemOneClient:
         page_num: int,
         on_retry: Callable[[], None],
     ) -> dict[str, CredentialFieldVerification]:
+        answers = await self._verify_choices(
+            image,
+            {
+                name: {"type": "choice", "instructions": text, "criteria": _VERIFICATION_CRITERIA}
+                for name, text in questions.items()
+            },
+            state="从文档导出的证件卡面子图。请只依据当前图像核对各候选字段。",
+            page_num=page_num,
+            on_retry=on_retry,
+        )
+        return {name: self._field_vote(*answer) for name, answer in answers.items()}
+
+    async def verify_credential_crop(
+        self, image: str, period: str, *, page_num: int, on_retry: Callable[[], None]
+    ) -> CredentialCropVerification:
+        answers = await self._verify_choices(
+            image,
+            {
+                "card_face": _CARD_FACE_QUESTION,
+                "valid_period_match": {
+                    "type": "choice",
+                    "instructions": (
+                        f"只核对图中恰好一个可辨认的实体大陆居民身份证国徽面的有效期限与候选值「{period}」。"
+                        "先看全图，如果有两张或更多身份证卡面，或是仅有人像面、证书、无证件、"
+                        "或无法唯一定位国徽面，必须选 unclear，即便某处日期与候选值一致。"
+                        "仅在确认唯一单独国徽面时逐字符比较起止日期或长期，忽略日期分隔符和空格。"
+                        "只看图中可见字符，不按证件规则推断，不比较其他日期。"
+                    ),
+                    "criteria": _LOCATED_PERIOD_CRITERIA,
+                },
+            },
+            state="这是常规布局导出的单张子图，只依据当前图片分别回答两个问题。",
+            page_num=page_num,
+            on_retry=on_retry,
+        )
+        face, confidence = answers["card_face"]
+        # A possible composite blocks attribution even below the field threshold.
+        if face != "both" and confidence < self.settings.page_ocr_verification_threshold:
+            face = None
+        return CredentialCropVerification(face, self._field_vote(*answers["valid_period_match"]))
+
+    def _field_vote(self, choice: str, confidence: float) -> CredentialFieldVerification:
+        decision = (
+            choice if confidence >= self.settings.page_ocr_verification_threshold else "unclear"
+        )
+        return CredentialFieldVerification.model_validate(
+            {"decision": decision, "confidence": confidence}
+        )
+
+    async def _verify_choices(
+        self,
+        image: str,
+        questions: Mapping[str, _ChoiceQuestion],
+        *,
+        state: str,
+        page_num: int,
+        on_retry: Callable[[], None],
+    ) -> dict[str, tuple[str, float]]:
         service = f"第 {page_num} 页 systemone 证件字段复核"
         body = await post_json(
             self.client,
@@ -238,16 +331,9 @@ class SystemOneClient:
             {
                 "model": self.settings.systemone_model,
                 "request_id": str(uuid4()),
-                "state": "从文档导出的证件卡面子图。请只依据当前图像核对各候选字段。",
+                "state": state,
                 "images": [image],
-                "questions": {
-                    name: {
-                        "type": "choice",
-                        "instructions": instructions,
-                        "criteria": _VERIFICATION_CRITERIA,
-                    }
-                    for name, instructions in questions.items()
-                },
+                "questions": dict(questions),
             },
             service=service,
             error_type=SystemOneError,
@@ -256,23 +342,19 @@ class SystemOneClient:
             on_retry=on_retry,
         )
         answers = body.get("answers")
-        results: dict[str, CredentialFieldVerification] = {}
-        for name in questions:
+        results = {}
+        for name, question in questions.items():
             answer = answers.get(name) if isinstance(answers, dict) else None
             choice = answer.get("choice") if isinstance(answer, dict) else None
             confidence = answer.get("confidence") if isinstance(answer, dict) else None
             if (
-                choice not in ("match", "mismatch", "unclear")
+                not isinstance(choice, str)
+                or choice not in question["criteria"]
                 or type(confidence) not in (int, float)
                 or not 0 <= confidence <= 1
             ):
                 raise SystemOneError(f"{service}响应格式无效")
-            results[name] = CredentialFieldVerification(
-                decision=choice
-                if confidence >= self.settings.page_ocr_verification_threshold
-                else "unclear",
-                confidence=confidence,
-            )
+            results[name] = (choice, float(confidence))
         return results
 
     async def classify_page(

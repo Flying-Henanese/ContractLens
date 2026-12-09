@@ -51,7 +51,7 @@ CredentialFallbackQuery = Annotated[
     bool | None, Query(description="页级 OCR 命中后是否按需补读实体证件")
 ]
 CredentialVerificationQuery = Annotated[
-    bool | None, Query(description="是否视觉复核已定位的身份证国徽面有效期限")
+    bool | None, Query(description="是否用裁图定位身份证国徽面并视觉复核有效期限")
 ]
 CredentialSegmentationQuery = Annotated[
     bool, Query(description="是否按明确边界拆分整页 OCR 中的证件文本")

@@ -158,8 +158,10 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 可用 `?enable_credential_fallback=false` 关闭补读。详见 [实体证件按需补读](docs/api.md#实体证件按需补读)。
 
 可按请求传 `enable_credential_verification=true`，对补读后已定位的大陆居民身份证国徽面
-复核单读有效期限。复核默认关闭，结果写入 `field_verifications`。视觉不一致或无法确认时，
-`needs_review=true`，并保留 OCR 候选值。详见 [身份证有效期限视觉复核](docs/api.md#身份证有效期限视觉复核)。
+复核单读有效期限。复核默认关闭。整页 OCR 读齐后可通过首轮布局裁图定位国徽面，视觉不一致时
+仅对该裁图补读。字段判定和定位状态写入 `field_verifications`，视觉不一致、无法确认或归属歧义
+进入人工复核。不同的有效期限候选写入 `conflicts`。
+详见 [身份证有效期限视觉复核](docs/api.md#身份证有效期限视觉复核)。
 
 ## 输出结构
 

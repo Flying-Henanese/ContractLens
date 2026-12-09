@@ -554,6 +554,266 @@ _SYNTHETIC_FRONT = (
     "姓名 测试甲 性别 女 民族 汉 出生 2000年1月1日 住址 测试路1号 公民身份号码 110000200001010027"
 )
 _SYNTHETIC_BACK = "中华人民共和国居民身份证\n签发机关 测试公安局\n有效期限 2020.01.01-长期"
+_SYNTHETIC_PAIR = f"{_SYNTHETIC_FRONT}\n{_SYNTHETIC_BACK}"
+
+
+def _crop_verification(face, decision, *, face_confidence=0.95, field_confidence=0.90):
+    return httpx.Response(
+        200,
+        json={
+            "answers": {
+                "card_face": {"choice": face, "confidence": face_confidence},
+                "valid_period_match": {"choice": decision, "confidence": field_confidence},
+            }
+        },
+    )
+
+
+@respx.mock
+def test_complete_page_verifies_the_unique_back_crop_in_one_request():
+    front = (10, 30, 180, 120)
+    back = (10, 150, 180, 240)
+    layout = respx.post(_LAYOUT).mock(
+        return_value=_layout_with_crops([(front, "red"), (back, "blue")])
+    )
+    faces = iter(["front", "back"])
+    requests = []
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        if "card_face" not in questions:
+            return _classifier_response("yes", "no")
+        requests.append(set(questions))
+        face = next(faces)
+        return _crop_verification(face, "match")
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    ocr = respx.post(_OCR).mock(return_value=_ocr_response(_SYNTHETIC_PAIR))
+    response = _post("parse-split", _pdf(1), enable_credential_verification=True)
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    front_card, back_card = page["page_credentials"]
+    assert "field_verifications" not in front_card
+    assert back_card["bbox"] == list(back)
+    assert back_card["field_sources"]["valid_period"] == [{"source": "page_ocr"}]
+    assert back_card["field_verifications"] == {
+        "valid_period": {"decision": "match", "confidence": 0.90}
+    }
+    assert back_card["verification_status"] == "single_read_unverified"
+    assert back_card["needs_review"] is False
+    assert requests == [{"card_face", "valid_period_match"}] * 2
+    assert page["page_ocr_contents"][0]["text"] == _SYNTHETIC_PAIR
+    assert layout.call_count == ocr.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("votes", "cap", "multiple", "expected", "calls"),
+    [
+        ([], 4, False, None, 0),
+        ([("front", 0.99)], 4, False, "unlocated", 1),
+        ([("back", 0.74)], 4, False, "unlocated", 1),
+        ([("both", 0.50)], 4, False, "ambiguous", 1),
+        ([("back", 0.99), ("back", 0.99)], 4, False, "ambiguous", 2),
+        ([("back", 0.99), ("both", 0.50)], 4, False, "ambiguous", 2),
+        ([("back", 0.99), ("other", 0.99), ("front", 0.99)], 2, False, "unlocated", 0),
+        ([("back", 0.99)], 4, True, "ambiguous", 0),
+        ([("back", 0.99)], 0, False, None, 0),
+    ],
+)
+def test_complete_page_needs_unique_back_attribution(
+    votes, cap, multiple, expected, calls, monkeypatch
+):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_CROPS_PER_PAGE", str(cap))
+    crops = [
+        ((10, y, 180, y + 80), color)
+        for y, color in zip((10, 100, 190), ("blue", "red", "yellow"), strict=True)
+    ][: len(votes)]
+    layout = respx.post(_LAYOUT).mock(return_value=_layout_with_crops(crops))
+    votes = iter(votes)
+    verified = []
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        if "card_face" in questions:
+            face, confidence = next(votes)
+            verified.append(face)
+            return _crop_verification(face, "match", face_confidence=confidence)
+        response = _classifier_response("yes", "no")
+        if "multiple" not in questions or not multiple:
+            return response
+        body = response.json()
+        body["answers"]["multiple"] = {"choice": "yes", "confidence": 0.99}
+        return httpx.Response(200, json=body)
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    text = _SYNTHETIC_BACK if multiple else _SYNTHETIC_PAIR
+    ocr = respx.post(_OCR).mock(return_value=_ocr_response(text))
+    response = _post("parse-whole", _pdf(1), enable_credential_verification=True)
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    [back] = [card for card in page["page_credentials"] if card["card_side"] == "back"]
+    assert "bbox" not in back
+    assert back["fields"]["valid_period"] == "2020-01-01-长期"
+    assert back["needs_review"] == (expected == "ambiguous")
+    assert back.get("field_verifications") == (
+        {"valid_period": {"decision": expected}} if expected else None
+    )
+    assert len(verified) == calls
+    assert layout.call_count == ocr.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("decision", "confidence", "crop_text", "legacy", "status", "source"),
+    [
+        ("mismatch", 0.95, _SYNTHETIC_BACK.replace("2020", "2021"), False, "conflict", "mixed"),
+        ("mismatch", 0.95, _SYNTHETIC_BACK, False, "single_read_unverified", "mixed"),
+        ("mismatch", 0.95, " ", False, "single_read_unverified", "page_ocr"),
+        (
+            "mismatch",
+            0.95,
+            _SYNTHETIC_BACK.replace("01.01", "02.31"),
+            False,
+            "single_read_unverified",
+            "page_ocr",
+        ),
+        ("mismatch", 0.95, _SYNTHETIC_PAIR, False, "single_read_unverified", "page_ocr"),
+        ("mismatch", 0.95, _SYNTHETIC_BACK.replace("2020", "2021"), True, "conflict", "mixed"),
+        ("mismatch", 0.95, _SYNTHETIC_BACK, True, "single_read_unverified", "mixed"),
+        ("unclear", 0.95, None, False, "single_read_unverified", "page_ocr"),
+        ("mismatch", 0.74, None, False, "single_read_unverified", "page_ocr"),
+    ],
+)
+def test_complete_page_rechecks_only_a_mismatching_back(
+    decision, confidence, crop_text, legacy, status, source
+):
+    front = (10, 30, 180, 120)
+    back = (10, 150, 180, 240)
+    layout = respx.post(_LAYOUT).mock(
+        return_value=_layout_with_crops([(front, "red"), (back, "blue")])
+    )
+
+    def classify(request):
+        payload = json.loads(request.content)
+        if "card_face" not in payload["questions"]:
+            return _classify_credential(request)
+        image = base64.b64decode(payload["images"][0].split(",", 1)[1])
+        with Image.open(BytesIO(image)) as crop:
+            red, _, blue = crop.getpixel((0, 0))
+        if red > blue:
+            return _crop_verification("front", "mismatch")
+        return _crop_verification("back", decision, field_confidence=confidence)
+
+    crop_calls = []
+
+    def recognize(request):
+        payload = json.loads(request.content)
+        if payload["max_completion_tokens"] == 4096:
+            return _ocr_response(_SYNTHETIC_PAIR)
+        image = payload["messages"][0]["content"][0]["image_url"]["url"]
+        with Image.open(BytesIO(base64.b64decode(image.split(",", 1)[1]))) as crop:
+            red, _, blue = crop.convert("RGB").getpixel((0, 0))
+        crop_calls.append((red > blue, payload["max_completion_tokens"]))
+        return _ocr_response(_SYNTHETIC_FRONT if red > blue else crop_text)
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    respx.post(_OCR).mock(side_effect=recognize)
+    response = _post(
+        "parse-split", _pdf(1), enable_credential_verification=True, enable_id_card_ocr=legacy
+    )
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    cards = page["page_credentials"]
+    assert [card["card_side"] for card in cards] == ["front", "back"]
+    result = cards[1]
+    assert result["bbox"] == list(back)
+    assert result["source"] == source
+    assert result["verification_status"] == status
+    assert result["needs_review"] is True
+    assert result["field_verifications"]["valid_period"] == {
+        "decision": "unclear" if confidence < 0.75 else decision,
+        "confidence": confidence,
+    }
+    if status == "conflict":
+        assert result["fields"]["valid_period"] is None
+        assert "valid_period" not in result["field_sources"]
+        assert result["conflicts"]["valid_period"] == [
+            {"value": "2020-01-01-长期", "source": "page_ocr"},
+            {"value": "2021-01-01-长期", "source": "crop_ocr", "bbox": list(back)},
+        ]
+    else:
+        assert result["fields"]["valid_period"] == "2020-01-01-长期"
+        expected_sources = [{"source": "page_ocr"}]
+        if source == "mixed":
+            expected_sources.append({"source": "crop_ocr", "bbox": list(back)})
+        assert result["field_sources"]["valid_period"] == expected_sources
+    if legacy:
+        assert sorted(crop_calls) == [(False, 512), (True, 512)]
+    else:
+        assert crop_calls == ([(False, 768)] if crop_text is not None else [])
+    assert layout.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("stage", "failure", "status"),
+    [
+        ("location", "malformed", 502),
+        ("location", "transport", 502),
+        ("location", "subrequest_timeout", 502),
+        ("location", "document_timeout", 504),
+        ("target_ocr", "malformed", 502),
+        ("target_ocr", "transport", 502),
+        ("target_ocr", "subrequest_timeout", 502),
+        ("target_ocr", "document_timeout", 504),
+    ],
+)
+def test_complete_page_verification_failure_aborts_document(stage, failure, status, monkeypatch):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_RETRIES", "0")
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_RETRIES", "0")
+    if failure == "subrequest_timeout":
+        monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_TIMEOUT_SECONDS", "0.04")
+        monkeypatch.setenv("PDF_PARSER_PAGE_OCR_FALLBACK_CROP_TIMEOUT_SECONDS", "0.04")
+    elif failure == "document_timeout":
+        monkeypatch.setattr("pdf_parser.api.DOCUMENT_TIMEOUT_SECONDS", 0.5)
+    layout = respx.post(_LAYOUT).mock(
+        return_value=_layout_with_crops([((10, 150, 180, 240), "blue")])
+    )
+    failed_calls = []
+
+    async def fail(request):
+        failed_calls.append(True)
+        if failure == "malformed":
+            return httpx.Response(200, json={"unexpected": "不得输出的敏感占位符"})
+        if failure == "transport":
+            raise httpx.ConnectError("不得输出的敏感占位符", request=request)
+        await asyncio.sleep(5)
+        pytest.fail("upstream work was not cancelled")
+
+    async def classify(request):
+        if "card_face" not in json.loads(request.content)["questions"]:
+            return _classifier_response("yes", "no")
+        if stage == "location":
+            return await fail(request)
+        return _crop_verification("back", "mismatch")
+
+    async def recognize(request):
+        if json.loads(request.content)["max_completion_tokens"] == 4096:
+            return _ocr_response(_SYNTHETIC_PAIR)
+        assert stage == "target_ocr"
+        return await fail(request)
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    respx.post(_OCR).mock(side_effect=recognize)
+    response = _post("parse-split", _pdf(1), enable_credential_verification=True)
+    assert response.status_code == status
+    assert len(failed_calls) == layout.call_count == 1
+    assert "doc_recognize_result" not in response.text
+    assert "不得输出的敏感占位符" not in response.text
 
 
 @respx.mock
@@ -941,7 +1201,7 @@ def test_complete_visible_sides_need_no_extra_requests(whole_text, expected):
     layout = respx.post(_LAYOUT).mock(return_value=_layout_with_crops(crops))
     classifier = respx.post(_CLASSIFIER).mock(return_value=_classifier_response("yes", "no"))
     ocr = respx.post(_OCR).mock(return_value=_ocr_response(whole_text))
-    response = _post("parse-whole", _pdf(1), enable_credential_verification=True)
+    response = _post("parse-whole", _pdf(1), enable_credential_verification=False)
     assert response.status_code == 200
     assert classifier.call_count == (2 if expected != ["front", "back"] else 1)
     assert layout.call_count == ocr.call_count == 1

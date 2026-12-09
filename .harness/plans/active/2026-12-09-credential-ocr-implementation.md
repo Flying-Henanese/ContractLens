@@ -138,15 +138,15 @@ blocked_by: []
 
 #### 3B. 方案 2：扩展至 `0.5` 裁图合问定位与不一致按需单图补读（3A 通过后实施）
 
-- [x] **前置离线验证（先不改生产短路，先脚本测定位准确率）**：在商务第 6 页（`0.5` 导出正反面 2 框）、技术第 5/9/13/16 页（`0.5` 缺框/杂框/双卡合框）及合成多裁图上，离线验证 `d3-flash` 单请求双问协议（`card_face: front | back | both | other` + `valid_period_match: match | mismatch | unclear`）的定位精度、假阳性率与耗时。双卡合框需独立阻断，按下方实验记录等待用户确认。
-- [ ] **实现 `0.5` 裁图唯一定位与短路衔接**：
+- [x] **前置离线验证（先不改生产短路，先脚本测定位准确率）**：在商务第 6 页（`0.5` 导出正反面 2 框）、技术第 5/9/13/16 页（`0.5` 缺框/杂框/双卡合框）及合成多裁图上，离线验证 `d3-flash` 单请求双问协议（`card_face: front | back | both | other` + `valid_period_match: match | mismatch | unclear`）的定位精度、假阳性率与耗时。用户确认低置信 `both` 阻断唯一归属后继续实施。
+- [x] **实现 `0.5` 裁图唯一定位与短路衔接**：
   - 仅在 `enable_credential_verification=true` 时，对 `page_ocr` 读齐（无 `bbox`、`single_read_unverified`、有合法 `valid_period`）且 `initial_crops` 非空的页面，在短路返回前执行有界 `0.5` 裁图合问定位（配置单页最多检查裁图数上限，避免杂图页请求膨胀）；
   - 集合级归属仲裁：
     - 恰好 1 张裁图高置信命中 `card_face == "back"` 且无 `both` 裁图 → 唯一定位，消费其 `valid_period_match`；
     - 0 张命中 `back`（如技术第 9/16 页 `0.5` 未导出背面）→ 记录字段核验状态 `unlocated`，**默认不因此将正常页强制标为 `needs_review`**（避免混排页大面积误报，是否升级复核以业务确认为准）；
-    - ≥2 张命中 `back` 或存在 `both` 裁图（如技术第 13 页宽框）或已知 `multiple_visible=True` → 记录归属歧义 `ambiguous` 并转入 `needs_review`；
+    - ≥2 张命中 `back` 或存在任意置信度的 `both` 裁图（如技术第 13 页宽框）或已知 `multiple_visible=True` → 记录归属歧义 `ambiguous` 并转入 `needs_review`；
   - 兼容双开关叠加（`enable_id_card_ocr=true`）：若唯一命中裁图已在 `candidates.legacy_cards` 中完成 OCR，直接复用该读数进入合并，不重复调用 vLLM。
-- [ ] **实现视觉不一致按需单图补读与防反升级合并状态机**：
+- [x] **实现视觉不一致按需单图补读与防反升级合并状态机**：
   - 当唯一定位裁图的 `valid_period_match == "mismatch"`、当前 `valid_period` 仅来自 `page_ocr` 且尚无同框 `legacy_cards` 读数时，仅对该单张目标裁图调用一次 `self.ocr.recognize_credential_crop(...)`（不重跑人像面及其他杂图），受既有子图超时与总预算约束；
   - 按 4 条完备分支合并，避免现有 [credentials.py](../../../src/pdf_parser/normalization/credentials.py) 规则吞掉告警：
     1. 补读出**不同的合法 `valid_period`** → 进入 `conflicts`、`fields.valid_period=None`、`verification_status="conflict"`、`needs_review=true`；
@@ -271,4 +271,4 @@ blocked_by: []
 已通过 T4 隔离验证，正式发布仍待人工确认真实页的片段边界。
 阶段 3A 已通过本地和 T4 隔离验收。复核默认关闭，开启后在合资格卡面返回
 `field_verifications.valid_period`，视觉不一致或无法确认时将 `needs_review` 置为 `true`。
-阶段 3B 已完成离线定位与双卡拦截实验。等待用户确认低置信 `both` 的保守仲裁规则及是否接入生产编排。
+阶段 3B 已按用户确认的低置信 `both` 仲裁规则完成编排，等待 T4 隔离对照验收。

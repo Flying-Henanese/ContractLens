@@ -141,8 +141,17 @@ class CredentialConflictValue(CredentialEvidence):
 
 
 class CredentialFieldVerification(BaseModel):
-    decision: Literal["match", "mismatch", "unclear"]
-    confidence: float = Field(ge=0, le=1, strict=True)
+    decision: Literal["match", "mismatch", "unclear", "unlocated", "ambiguous"]
+    confidence: float | None = Field(
+        default=None, ge=0, le=1, strict=True, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def check_confidence(self) -> CredentialFieldVerification:
+        is_field_vote = self.decision in {"match", "mismatch", "unclear"}
+        if is_field_vote != (self.confidence is not None):
+            raise ValueError("confidence is required exactly for visual field votes")
+        return self
 
 
 class PageCredential(BaseModel):
