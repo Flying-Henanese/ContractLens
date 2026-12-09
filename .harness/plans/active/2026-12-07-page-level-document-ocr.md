@@ -85,7 +85,7 @@ blocked_by: []
 2026-12-09 离线试切已通过技术第 5／9 页脱敏结构对照。两页分别输出身份证双面和毕业证三个
 标记片段，原序使用 `"".join(item.text for item in page_ocr_contents)` 可逐字恢复整页 OCR 原文。
 生产接入待决定，真实页分段边界的逐字人工核对仍待完成。
-[阶段 2 实施及验收](2026-12-09-credential-ocr-implementation.md#2-小范围试验文本分段先过下游门控再决定是否试切)
+[阶段 2 实施及验收](../archive/2026-12-09-credential-ocr-implementation.md#2-小范围试验文本分段先过下游门控再决定是否试切)
 
 ## 验证与验收
 
