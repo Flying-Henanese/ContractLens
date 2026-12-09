@@ -679,7 +679,13 @@ def test_complete_visible_sides_need_no_extra_requests(whole_text, expected):
     "whole_period,crop_period,expected,warning",
     [
         ("2020-01-01至2030-01-01", "２０２０.１.１—２０３０.１.１", "cross_checked", None),
-        ("2020-01-01至2031-01-01", "2020.1.1-2030.1.1", "conflict", None),
+        ("2021-01-01至2031-01-01", "2020.1.1-2030.1.1", "conflict", None),
+        (
+            "2020-01-01至2031-01-01",
+            "2020.1.1-2030.1.1",
+            "single_read_unverified",
+            "invalid_valid_period",
+        ),
         (
             "2020-02-30至2030-01-01",
             "2020.1.1-2030.1.1",
@@ -694,7 +700,7 @@ def test_complete_visible_sides_need_no_extra_requests(whole_text, expected):
         ),
     ],
 )
-def test_credential_valid_period_compares_only_calendar_valid_reads(
+def test_credential_valid_period_compares_only_plausible_reads(
     whole_period, crop_period, expected, warning
 ):
     region = (10, 150, 180, 240)
@@ -716,7 +722,7 @@ def test_credential_valid_period_compares_only_calendar_valid_reads(
     if expected == "conflict":
         assert result["fields"]["valid_period"] is None
         assert result["conflicts"]["valid_period"] == [
-            {"source": "page_ocr", "value": "2020-01-01-2031-01-01"},
+            {"source": "page_ocr", "value": "2021-01-01-2031-01-01"},
             {"source": "crop_ocr", "value": "2020-01-01-2030-01-01", "bbox": list(region)},
         ]
     else:

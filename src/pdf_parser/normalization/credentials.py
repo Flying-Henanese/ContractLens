@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from calendar import monthrange
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -32,6 +33,8 @@ _DATE = re.compile(_DATE_TEXT)
 _ID_NUMBER_SHAPE = re.compile(r"[0-9]{17}[0-9Xx]")
 _COMPACT_DATE = re.compile(r"(\d{4})(\d{2})(\d{2})")
 _PERIOD = re.compile(rf"{_DATE_TEXT}\s*(?:[-–—~～至到]\s*)?(?:{_DATE_TEXT}|(长期))")
+_FIRST_SECOND_GENERATION_ISSUE_YEAR = 2004
+_VALID_PERIOD_YEARS = (5, 10, 20)
 _CARD_TITLE = re.compile(r"^(?:中华人民共和国\s*)?居民身份证\s*$")
 _OTHER_DOCUMENT = re.compile(
     r"^(?:.*(?:毕业证书|资格证书|资质证书|营业执照|学位证书|证明书)|证书|执照)\s*$"
@@ -292,13 +295,39 @@ def _valid_period(raw: str) -> str | None:
     match = _PERIOD.fullmatch(raw)
     if match is None:
         return None
-    start = _calendar_date(match.groups()[:3])
-    if not start:
+    start_text = _calendar_date(match.groups()[:3])
+    if not start_text:
+        return None
+    start = date.fromisoformat(start_text)
+    if not _FIRST_SECOND_GENERATION_ISSUE_YEAR <= start.year <= date.today().year:
         return None
     if match[7]:
-        return f"{start}-长期"
-    end = _calendar_date(match.groups()[3:6])
-    return f"{start}-{end}" if end and start < end else None
+        return f"{start_text}-长期"
+    end_text = _calendar_date(match.groups()[3:6])
+    if not end_text:
+        return None
+    end = date.fromisoformat(end_text)
+    if end.year - start.year not in _VALID_PERIOD_YEARS or end != _anniversary(start, end.year):
+        return None
+    return f"{start_text}-{end_text}"
+
+
+def _anniversary(day: date, year: int) -> date:
+    return day.replace(year=year, day=min(day.day, monthrange(year, day.month)[1]))
+
+
+def _period_matches_issue_age(period: str, birth: date) -> bool:
+    if period == "长期":
+        return True  # No starting date to compare with the birth date.
+    start = date.fromisoformat(period[:10])
+    if start < birth:
+        return False
+    age = start.year - birth.year - (start < _anniversary(birth, start.year))
+    end = period[11:]
+    if age >= 46:
+        return end == "长期"
+    years = 5 if age < 16 else 10 if age < 26 else 20
+    return end != "长期" and date.fromisoformat(end).year - start.year == years
 
 
 def _calendar_date(parts: tuple[str, ...]) -> str | None:
@@ -316,6 +345,7 @@ def _canonical(value: str) -> str:
 class CredentialRegion:
     reads: list[CredentialRead]
     ambiguous: bool = False
+    issue_age_mismatch: bool = False
 
     @property
     def side(self) -> CredentialSide:
@@ -333,6 +363,8 @@ class CredentialRegion:
         warnings = list(dict.fromkeys(warning for read in self.reads for warning in read.warnings))
         if self.ambiguous:
             warnings.append("ambiguous_region_association")
+        if self.issue_age_mismatch:
+            warnings.append("valid_period_issue_age_mismatch")
         names = dict.fromkeys(name for read in self.reads for name in read.fields)
         for name in names:
             values = [
@@ -435,7 +467,30 @@ def merge_reads(
             for region in unlocated:
                 region.ambiguous = True
             regions.append(CredentialRegion([read], ambiguous=bool(unlocated)))
+    if not multiple_visible:
+        _check_issue_age(regions)
     return regions
+
+
+def _check_issue_age(regions: list[CredentialRegion]) -> None:
+    # Pair only a single front and back with common read evidence. Separate
+    # crops on a page do not establish that the sides belong to the same card.
+    if len(regions) != 2 or {region.side for region in regions} != {"front", "back"}:
+        return
+    front, back = regions if regions[0].side == "front" else regions[::-1]
+    if any(region.ambiguous for region in (front, back)) or not any(
+        left.evidence == right.evidence for left in front.reads for right in back.reads
+    ):
+        return
+    births = {read.fields["birth_date"] for read in front.reads if "birth_date" in read.fields}
+    numbers = {read.fields["id_number"] for read in front.reads if "id_number" in read.fields}
+    periods = {read.fields["valid_period"] for read in back.reads if "valid_period" in read.fields}
+    if len(births) != 1 or len(periods) != 1 or len(numbers) > 1:
+        return
+    birth = date.fromisoformat(next(iter(births)))
+    if numbers and birth.isoformat().replace("-", "") != next(iter(numbers))[6:14]:
+        return
+    back.issue_age_mismatch = not _period_matches_issue_age(next(iter(periods)), birth)
 
 
 def _shared_identity(
