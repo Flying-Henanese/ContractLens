@@ -2,7 +2,7 @@ import pytest
 
 from pdf_parser.normalization.credential_segments import segment_credential_text
 
-FRONT = "姓名：示例人员\n性别：女 民族：汉\n公民身份号码：00000020000101001X\n"
+FRONT = "姓名：示例人员\n性别：女  民族：汉\n公民身份号码：00000020000101001X\n"
 BACK = "中华人民共和国\n居民身份证\n\n签发机关：示例机关\n有效期限：2020.01.01–2040.01.01\n"
 CERTIFICATE = "毕业证书\n示例人员修完规定课程，准予毕业。\n证书编号：甲-01\n"
 
@@ -88,6 +88,7 @@ def test_prose_mentions_on_a_page_with_documents_stay_untyped():
         "请提交身份证和毕业证书。证书编号请以原件为准。\n",
         "毕业证书\n证书编号请以原件为准。\n",
         "毕业证书\n以下毕业于我校的同学请到教务处办理手续。\n",
+        "毕业证书\n已修完规定课程并准予毕业的学生请携带材料到教务处。\n",
         "毕业证书\n证书编号：请以原件为准。\n",
         "签发机关应当依法核验材料。\n有效期限以原件为准。\n",
         "居民身份证\n姓名：\n公民身份号码：\n",
@@ -95,10 +96,7 @@ def test_prose_mentions_on_a_page_with_documents_stay_untyped():
         "居民身份证      毕业证书\n姓名：示例人员      证书编号：甲-01\n" + BACK,
         "毕业证书      居民身份证\n证书编号：甲-01      姓名：示例人员\n" + BACK,
         "毕业证书  签发机关：示例机关\n证书编号：甲-01\n" + FRONT,
-        (
-            "居民身份证\n姓名：示例人员     学生乙\n"
-            "公民身份号码：00000020000101001X    示例大学\n" + CERTIFICATE
-        ),
+        ("居民身份证\n姓名：示例人员  学生乙\n公民身份号码：00000020000101001X\n" + CERTIFICATE),
         "姓名：示例人员 签发机关：示例机关\n" + CERTIFICATE,
         "毕业证书\n归属不明的一行\n证书编号：甲-01\n" + FRONT,
         "居民身份证\n姓名：示例人员\n" + CERTIFICATE,
@@ -107,6 +105,7 @@ def test_prose_mentions_on_a_page_with_documents_stay_untyped():
         "body-mentions-only",
         "section-heading-without-issuance-evidence",
         "graduation-mention-under-heading",
+        "graduation-instructions-under-heading",
         "certificate-number-instruction",
         "back-field-mentions-in-prose",
         "empty-card-template",

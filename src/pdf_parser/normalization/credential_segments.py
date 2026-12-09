@@ -24,7 +24,7 @@ _CERTIFICATE_TITLE = re.compile(
     r"(?:学士|硕士|博士)?学位证书|(?:职业|专业技术)?资格证书|资质证书|结业证书|营业执照"
 )
 _CERTIFICATE_EVIDENCE = re.compile(
-    r"修完.{0,40}(?:课程|学业).{0,20}准予(?:毕业|结业)|授予.{0,12}学位|"
+    r"修完.{0,40}(?:课程|学业).{0,20}准予(?:毕业|结业)[。.]?$|授予.{0,12}学位[。.]?$|"
     r"^(?:证书\s*(?:编号|号)|毕[业業]证号|统一社会信用代码|注册号)"
     r"\s*:?\s*(?:[A-Z0-9-]*|[一-鿿]{1,3}-)[0-9]",
     re.IGNORECASE,
@@ -44,7 +44,7 @@ _CERTIFICATE_FOOTER = re.compile(
     r"(?:[0-9一二三四五六七八九十]{1,3}日)?$"
 )
 _COLUMN_LAYOUT = re.compile(r"</?(?:table|tr|td|th)\b|\|.+\|", re.IGNORECASE)
-_COLUMN_GAP = re.compile(r"\t| {3,}")
+_COLUMN_GAP = re.compile(r"[ \t]*\t[ \t]*| {2,}")
 _CARD_TITLE_PREFIX = re.compile(r"^(?:中华人民共和国\s*)?居民身份证")
 _CERTIFICATE_NUMBER_FIELD = re.compile(r"(?:证书\s*(?:编号|号)|毕[业業]证号)\s*:")
 
@@ -104,7 +104,12 @@ def _has_interleaved_columns(line: str) -> bool:
     card_title = _CARD_TITLE_PREFIX.match(line)
     certificate_title = _CERTIFICATE_TITLE.match(line)
     card_field = _MAINLAND_LABELS.match(line)
-    if (card_title or card_field or certificate_title) and _COLUMN_GAP.search(line):
+    if (card_title or certificate_title) and _COLUMN_GAP.search(line):
+        return True
+    if card_field and any(
+        _split_fields(left, _MAINLAND_LABELS) and not _MAINLAND_LABELS.match(right)
+        for left, right in pairwise(_COLUMN_GAP.split(line))
+    ):
         return True
     if card_title and _CERTIFICATE_TITLE.search(line):
         return True
