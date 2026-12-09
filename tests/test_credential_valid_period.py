@@ -84,6 +84,28 @@ def test_credential_issue_age_does_not_pair_separate_card_crops():
     assert back_region.result().validation.warnings == []
 
 
+def test_merge_reads_does_not_pair_unlocated_back_when_multiple_visible():
+    detector = MainlandCredentialDetector()
+    text = _back("2020.01.01-长期")
+    page_reads = detector.read(text, source="page_ocr")
+    box = (1, 100, 100, 170)
+    crop_reads = detector.read(text, source="crop_ocr", bbox=box)
+
+    [merged] = merge_reads(page_reads, crop_reads, multiple_visible=False)
+    assert merged.bbox == box
+    assert merged.result().verification_status == "cross_checked"
+
+    unlocated, located = merge_reads(page_reads, crop_reads, multiple_visible=True)
+    assert unlocated.bbox is None
+    assert located.bbox == box
+    for region in (unlocated, located):
+        assert region.ambiguous is True
+        result = region.result()
+        assert "ambiguous_region_association" in result.validation.warnings
+        assert result.verification_status == "incomplete"
+        assert result.needs_review is True
+
+
 def test_legacy_id_card_detail_still_accepts_format_only_period():
     fields, side, validation = extract_mainland_fields(_back("2020.01.01-2031.01.02"))
     assert fields.valid_period == "2020.01.01-2031.01.02"

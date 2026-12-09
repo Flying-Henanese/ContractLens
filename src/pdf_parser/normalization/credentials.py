@@ -426,7 +426,6 @@ def merge_reads(
     crop_reads: list[CredentialRead],
     *,
     multiple_visible: bool = False,
-    keep_unlocated_backs: bool = False,
 ) -> list[CredentialRegion]:
     regions = [CredentialRegion([read]) for read in page_reads]
     for read in crop_reads:
@@ -443,7 +442,7 @@ def merge_reads(
         unlocated = [
             region for region in peers if len(region.reads) == 1 and region.reads[0] in page_reads
         ]
-        allow_unlocated_pair = not keep_unlocated_backs or read.side != "back"
+        allow_unlocated_pair = not (multiple_visible and read.side == "back")
         verified = [
             region
             for region in unlocated

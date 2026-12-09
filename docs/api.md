@@ -157,6 +157,9 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 默认阈值为 `0.4`。回查裁图独立交付到 `page_credentials`。正文、版面详情、引用及
 `parse_time` 继续由常规解析和已启用的旧子图增强生成。
 
+识别到同页有多份证件时，无坐标的整页 OCR 国徽面与归属待确认的裁图分别交付。即便签发机关和
+有效期限相同，也保留独立条目，记录 `ambiguous_region_association` 并进入人工复核。
+
 可通过 `PDF_PARSER_PAGE_OCR_FALLBACK_LAYOUT_THRESHOLD`、
 `PDF_PARSER_PAGE_OCR_FALLBACK_MAX_PAGES` 与
 `PDF_PARSER_PAGE_OCR_FALLBACK_LAYOUT_TIMEOUT_SECONDS`（默认 30 秒）控制回查。
@@ -181,9 +184,10 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 读数相同、为空、非法或无法唯一解析为国徽面时，保留原候选和 `mismatch`，继续人工复核。
 `unclear` 也进入人工复核。`match` 提供辅助证据。`match`、`unclear` 和归属状态均不触发单图补读。
 
-按需补读已定位单面 `bbox` 后，仍只对单读国徽面做一次有效期限视觉比对，裁图长短边比须在
-1.35 至 2.25 之间。`needs_review` 由 OCR 的 `incomplete`、`conflict` 与视觉的 `mismatch`、
-`unclear`、`ambiguous` 决定。关闭或跳过复核时省略 `field_verifications`。
+按需补读得到可定位的单面 `bbox` 后，OCR 状态为 `single_read_unverified` 或 `cross_checked` 且
+有效期限仍只有一个 OCR 来源时，网关对该字段做一次视觉比对。裁图长短边比须在 1.35 至 2.25 之间。
+`needs_review` 由 OCR 的 `incomplete`、`conflict` 与视觉的 `mismatch`、`unclear`、`ambiguous`
+决定。关闭复核或没有字段判定和归属结果时省略 `field_verifications`。
 
 | 配置 | 默认值与行为 |
 | --- | --- |
@@ -191,7 +195,7 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_THRESHOLD` | 0.75，用于定位单背面及判定有效期限。低置信字段判定记为 `unclear`，保留原置信度。`both` 始终阻止唯一定位 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_TIMEOUT_SECONDS` | 10 秒，含传输重试 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_RETRIES` | 1 次传输重试，可设为 0 |
-| `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_PAGES` | 每文档默认最多 8 个复核页，独立于补读回查上限。超出上限的页跳过复核 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_PAGES` | 每文档默认最多 8 个向 systemone 发起视觉复核的页，独立于补读回查上限。超出上限的页跳过复核 |
 | `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_CROPS_PER_PAGE` | 首轮布局每页最多核对 4 张裁图。超限页跳过整组裁图并返回 `unlocated`。设为 0 时仅复核按需补读已定位的单面 |
 
 复核请求失败或响应不符合协议时，整份请求返回 HTTP 502。文档处理超时返回 HTTP 504。

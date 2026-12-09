@@ -205,6 +205,45 @@ def test_result_validator_enforces_review_for_ocr_and_visual_decisions(
             validator.validate(payload)
 
 
+def test_result_validator_requires_single_read_period_for_cross_checked_visual_verification():
+    validator = _load_validator()
+    payload = _valid_payload()
+    bbox = [5, 10, 80, 60]
+    page_source = {"source": "page_ocr"}
+    crop_source = {"source": "crop_ocr", "bbox": bbox}
+    credential = {
+        "credential_type": "mainland_id_card",
+        "card_side": "back",
+        "source": "mixed",
+        "bbox": bbox,
+        "fields": {"issuing_authority": "测试机构", "valid_period": "2020-01-01-长期"},
+        "field_sources": {
+            "issuing_authority": [page_source, crop_source],
+            "valid_period": [crop_source],
+        },
+        "validation": {"status": "unapplicable"},
+        "verification_status": "cross_checked",
+        "field_verifications": {"valid_period": {"decision": "mismatch", "confidence": 0.95}},
+        "needs_review": True,
+    }
+    [page] = payload["data"]["doc_recognize_result"]
+    page.update(
+        page_labels=["id_card"],
+        page_ocr_contents=[{"text": "合成证件"}],
+        page_credentials=[credential],
+    )
+    validator.validate(payload)
+
+    credential["needs_review"] = False
+    with pytest.raises(validator.ContractValidationError, match="needs_review"):
+        validator.validate(payload)
+
+    credential["needs_review"] = True
+    credential["field_sources"]["valid_period"] = [page_source, crop_source]
+    with pytest.raises(validator.ContractValidationError, match="field_verifications"):
+        validator.validate(payload)
+
+
 @pytest.mark.parametrize("decision", ["ambiguous", "unlocated", "mismatch"])
 def test_result_validator_checks_visual_attribution_and_conflict(decision):
     validator = _load_validator()

@@ -98,10 +98,14 @@ def _validate_credentials(page: dict[str, Any], width: int, height: int, path: s
                     f"{item_path}.field_verifications requires a located validity-period conflict",
                 )
             else:
+                period_source_kinds = {entry["source"] for entry in sources.get("valid_period", [])}
                 _expect(
                     "bbox" in credential
-                    and status == "single_read_unverified"
-                    and bool(fields.get("valid_period")),
+                    and bool(fields.get("valid_period"))
+                    and (
+                        status == "single_read_unverified"
+                        or (status == "cross_checked" and len(period_source_kinds) == 1)
+                    ),
                     f"{item_path}.field_verifications requires a located single-read period",
                 )
         _expect(

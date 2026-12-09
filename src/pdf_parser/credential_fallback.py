@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -240,7 +241,6 @@ class CredentialFallback:
         self.metrics.fallback_pages += 1
         crop_reads = await self._read_crops(page.page_num, initial_crops, candidates.legacy_cards)
         can_verify = self._can_verify()
-        keep_unlocated_backs = bool(verification_backs) and visibility.multiple
         crops_by_bbox = {crop.bbox: crop for crop in initial_crops} if can_verify else {}
         results = [
             region.result()
@@ -248,7 +248,6 @@ class CredentialFallback:
                 page_reads,
                 crop_reads,
                 multiple_visible=visibility.multiple,
-                keep_unlocated_backs=keep_unlocated_backs,
             )
         ]
         reported_sides = _mainland_sides(results)
@@ -296,20 +295,20 @@ class CredentialFallback:
                     page_reads,
                     crop_reads,
                     multiple_visible=visibility.multiple,
-                    keep_unlocated_backs=keep_unlocated_backs,
                 )
             ]
 
-        verification_pages = self.metrics.verification_pages
         if crops_by_bbox:
             await self._verify_located_fields(page.page_num, results, crops_by_bbox)
-        if keep_unlocated_backs:
+        if (
+            can_verify
+            and self.settings.page_ocr_verification_max_crops_per_page > 0
+            and visibility.multiple
+        ):
             # Keep recovering independently readable cards on multi-card pages.
             # Only the remaining page-only candidates lack a unique association.
             unresolved = _unlocated_page_backs(results)
             if unresolved:
-                if self.metrics.verification_pages == verification_pages:
-                    self.metrics.verification_pages += 1
                 self._record_ambiguous(unresolved)
 
         # Geometry orders the located entries. Preserve the OCR sequence for
@@ -340,7 +339,6 @@ class CredentialFallback:
         crops: list[Crop],
         legacy_cards: list[RecognizedIdCard] | None,
     ) -> None:
-        self.metrics.verification_pages += 1
         if len(results) != 1:
             self._record_ambiguous(results)
             return
@@ -356,8 +354,10 @@ class CredentialFallback:
             return
 
         target: tuple[Crop, CredentialFieldVerification] | None = None
-        for crop in crops:
+        for index, crop in enumerate(crops):
             image = await self._verification_image(crop)
+            if index == 0:
+                self.metrics.verification_pages += 1
             self.metrics.verification_calls += 1
             self.metrics.verification_location_calls += 1
             started = time.perf_counter()
@@ -394,12 +394,20 @@ class CredentialFallback:
         legacy = next((card for card in legacy_cards or [] if card.bbox == crop.bbox), None)
         if legacy is None:
             self.metrics.verification_target_ocr_calls += 1
-            text = await self._ocr_crop_text(page_num, crop)
+            text = await self._ocr_crop_text(
+                page_num, crop, on_retry=self.metrics.retry_verification
+            )
             kind: CredentialType = "mainland_id_card"
         else:
             self.metrics.verification_legacy_reused += 1
             text = legacy.raw_text
             kind = "mainland_id_card" if legacy.choice == "id_card" else "offshore_id_card"
+        if not text.strip():
+            _LOGGER.warning(
+                "credential_fallback request_id=%s empty_crop_text page=%d",
+                self.request_id,
+                page_num,
+            )
         reads = self.detector.read(text, source="crop_ocr", bbox=crop.bbox, credential_type=kind)
         if (
             len(reads) == 1
@@ -417,24 +425,27 @@ class CredentialFallback:
             if (
                 result.credential_type != "mainland_id_card"
                 or result.card_side != "back"
-                or result.verification_status != "single_read_unverified"
+                or result.verification_status not in {"single_read_unverified", "cross_checked"}
                 or not period
                 or result.bbox is None
                 or result.bbox not in crops_by_bbox
             ):
                 continue
+            period_sources = {item.source for item in result.field_sources.get("valid_period", [])}
+            if len(period_sources) != 1:
+                continue
             crop = crops_by_bbox.pop(result.bbox)
             if not crop.has_single_face_shape():
                 continue
+            image = await self._verification_image(crop)
             if not verified_page:
                 self.metrics.verification_pages += 1
                 verified_page = True
-            await self._verify_valid_period(page_num, result, crop, period)
+            await self._verify_valid_period(page_num, result, image, period)
 
     async def _verify_valid_period(
-        self, page_num: int, result: PageCredential, crop: Crop, period: str
+        self, page_num: int, result: PageCredential, image: str, period: str
     ) -> None:
-        image = await self._verification_image(crop)
         questions = {
             "valid_period": (
                 f"核对图中唯一一张中国大陆居民身份证国徽面的有效期限与候选值「{period}」。"
@@ -544,14 +555,16 @@ class CredentialFallback:
         text = await self._ocr_crop_text(page_num, crop)
         return RecognizedIdCard(crop.bbox, choice.choice, choice.confidence, text)
 
-    async def _ocr_crop_text(self, page_num: int, crop: Crop) -> str:
+    async def _ocr_crop_text(
+        self, page_num: int, crop: Crop, *, on_retry: Callable[[], None] | None = None
+    ) -> str:
         self.metrics.fallback_crop_ocr_calls += 1
         started = time.perf_counter()
         try:
             return await self.ocr.recognize_credential_crop(
                 image_data_url(crop.mime_type, crop.content),
                 page_num=page_num,
-                on_retry=self.metrics.retry,
+                on_retry=on_retry if on_retry is not None else self.metrics.retry,
             )
         finally:
             self.metrics.fallback_crop_ocr_ms += (time.perf_counter() - started) * 1000

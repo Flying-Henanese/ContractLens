@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, NameObject, NumberObject
+from test_harness import _load_validator
 
 from pdf_parser.api import app
 
@@ -113,6 +114,13 @@ def _post(route: str, content: bytes, page_ocr: bool | None = True, **filters) -
         params=filters,
         files={"file": ("sample.pdf", content, "application/pdf")},
     )
+
+
+def _validated_pages(response: httpx.Response) -> list[dict]:
+    assert response.status_code == 200
+    payload = response.json()
+    _load_validator().validate(payload)
+    return payload["data"]["doc_recognize_result"]
 
 
 @respx.mock
@@ -730,6 +738,68 @@ def test_visual_verification_preserves_additional_cards_recovered_by_crop_ocr(kn
 
 @respx.mock
 @pytest.mark.parametrize(
+    ("low_threshold", "verification", "max_crops"),
+    [(False, True, 4), (True, True, 4), (False, True, 0), (False, False, 4)],
+    ids=["partial-read", "low-threshold", "located-only", "verification-disabled"],
+)
+def test_multi_card_page_never_merges_unlocated_back_into_cross_checked(
+    low_threshold, verification, max_crops, monkeypatch, caplog
+):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_CROPS_PER_PAGE", str(max_crops))
+    caplog.set_level("INFO", logger="uvicorn.error.pdf_parser.page_ocr")
+    crops = [((10, 100, 180, 180), "blue")]
+    crop_texts = [_SYNTHETIC_BACK]
+    if not low_threshold:
+        crops.append(((10, 190, 180, 270), "red"))
+        crop_texts.append(_SYNTHETIC_BACK.replace("2020", "2021"))
+
+    def layout(request):
+        threshold = json.loads(request.content)["layoutThreshold"]
+        return _layout_with_crops(crops if threshold == (0.4 if low_threshold else 0.5) else [])
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        assert "card_face" not in questions and "valid_period" not in questions
+        response = _classify_credential(request)
+        if "multiple" not in questions:
+            return response
+        body = response.json()
+        body["answers"]["multiple"] = {"choice": "yes", "confidence": 0.99}
+        return httpx.Response(200, json=body)
+
+    incomplete_pair = _SYNTHETIC_PAIR.replace("住址 测试路1号 ", "")
+    layout_route = respx.post(_LAYOUT).mock(side_effect=layout)
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    respx.post(_OCR).mock(
+        side_effect=[_ocr_response(text) for text in [incomplete_pair, *crop_texts]]
+    )
+    response = _post("parse", _pdf(1), enable_credential_verification=verification)
+
+    [page] = _validated_pages(response)
+    assert [json.loads(call.request.content)["layoutThreshold"] for call in layout_route.calls] == [
+        0.5,
+        0.4,
+    ]
+    [front] = [card for card in page["page_credentials"] if card["card_side"] == "front"]
+    assert "missing_address" in front["validation"]["warnings"]
+    backs = [card for card in page["page_credentials"] if card["card_side"] == "back"]
+    assert all(card["verification_status"] != "cross_checked" for card in backs)
+    assert [card["bbox"] for card in backs if card["source"] == "crop_ocr"] == [
+        list(box) for box, _ in crops
+    ]
+    [unlocated] = [card for card in backs if card["source"] == "page_ocr"]
+    assert "bbox" not in unlocated
+    assert unlocated["needs_review"] is True
+    assert "ambiguous_region_association" in unlocated["validation"]["warnings"]
+    assert "verification_pages=0" in caplog.text
+    if verification and max_crops:
+        assert unlocated["field_verifications"] == {"valid_period": {"decision": "ambiguous"}}
+    else:
+        assert "field_verifications" not in unlocated
+
+
+@respx.mock
+@pytest.mark.parametrize(
     ("decision", "confidence", "crop_text", "legacy", "status", "source"),
     [
         ("mismatch", 0.95, _SYNTHETIC_BACK.replace("2020", "2021"), False, "conflict", "mixed"),
@@ -819,6 +889,65 @@ def test_complete_page_rechecks_only_a_mismatching_back(
     else:
         assert crop_calls == ([(False, 768)] if crop_text is not None else [])
     assert layout.call_count == 1
+
+
+@respx.mock
+def test_target_ocr_retry_and_blank_text_log_under_verification_metrics(caplog):
+    caplog.set_level("INFO", logger="uvicorn.error.pdf_parser.page_ocr")
+    box = (10, 150, 180, 240)
+    respx.post(_LAYOUT).mock(return_value=_layout_with_crops([(box, "blue")]))
+
+    def classify(request):
+        if "card_face" in json.loads(request.content)["questions"]:
+            return _crop_verification("back", "mismatch", field_confidence=0.95)
+        return _classify_credential(request)
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    ocr = respx.post(_OCR).mock(
+        side_effect=[
+            _ocr_response(_SYNTHETIC_PAIR),
+            httpx.ConnectError("synthetic"),
+            _ocr_response("   "),
+        ]
+    )
+    response = _post("parse", _pdf(1), enable_credential_verification=True)
+
+    [page] = _validated_pages(response)
+    [back] = [card for card in page["page_credentials"] if card["card_side"] == "back"]
+    assert back["bbox"] == list(box)
+    assert back["fields"]["valid_period"] == "2020-01-01-长期"
+    assert back["source"] == "page_ocr"
+    assert back["needs_review"] is True
+    assert back["field_verifications"] == {
+        "valid_period": {"decision": "mismatch", "confidence": 0.95}
+    }
+    assert ocr.call_count == 3
+    assert "verification_retries=1" in caplog.text
+    assert "fallback_retries=0" in caplog.text
+    assert "verification_target_ocr_calls=1" in caplog.text
+    assert "empty_crop_text page=1" in caplog.text
+
+
+@respx.mock
+def test_verification_image_failure_does_not_count_as_a_reviewed_page(caplog):
+    caplog.set_level("INFO", logger="uvicorn.error.pdf_parser.page_ocr")
+    payload = _layout_with_crops([((10, 150, 180, 240), "blue")]).json()
+    [page] = payload["result"]["layoutParsingResults"]
+    images = page["markdown"]["images"]
+    [key] = images
+    png = base64.b64decode(images[key])
+    # Preserve the PNG header for crop discovery, but omit the image data.
+    images[key] = base64.b64encode(png[: png.index(b"IDAT") + len(b"IDAT")]).decode()
+    respx.post(_LAYOUT).mock(return_value=httpx.Response(200, json=payload))
+    classifier = respx.post(_CLASSIFIER).mock(side_effect=_classify_credential)
+    respx.post(_OCR).mock(return_value=_ocr_response(_SYNTHETIC_PAIR))
+
+    response = _post("parse", _pdf(1), enable_credential_verification=True)
+
+    assert response.status_code == 502
+    assert classifier.call_count == 1  # Only page classification ran.
+    assert "verification_pages=0" in caplog.text
+    assert "verification_calls=0" in caplog.text
 
 
 @respx.mock
@@ -946,6 +1075,64 @@ def test_credential_visual_verification_preserves_ocr_evidence(
         assert crop.size == (1024, 512)
 
 
+@respx.mock
+@pytest.mark.parametrize(
+    ("whole_period", "crop_period", "period_sources", "decision", "confidence"),
+    [
+        ("2020.02.30-2030.01.01", "2021.01.01-2031.01.01", ("crop_ocr",), "mismatch", 0.95),
+        ("2020.02.30-2030.01.01", "2021.01.01-2031.01.01", ("crop_ocr",), "match", 0.96),
+        ("2021.01.01-2031.01.01", "2020.02.30-2030.01.01", ("page_ocr",), "mismatch", 0.94),
+        ("2021.01.01-2031.01.01", "2021.01.01-2031.01.01", ("page_ocr", "crop_ocr"), None, None),
+    ],
+)
+def test_visual_verification_still_runs_when_other_back_field_is_cross_checked(
+    whole_period, crop_period, period_sources, decision, confidence
+):
+    box = (10, 100, 180, 200)
+    crops = [(box, "blue")]
+    reads = [
+        _SYNTHETIC_BACK.replace("2020.01.01-长期", period) for period in (whole_period, crop_period)
+    ]
+    if whole_period == "2021.01.01-2031.01.01":
+        # An additional candidate prevents the complete page from taking the shortcut.
+        crops.append(((10, 10, 180, 90), "red"))
+        reads.insert(1, "附件 标题")
+    respx.post(_LAYOUT).mock(return_value=_layout_with_crops(crops))
+    verification_calls = []
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        if "valid_period" not in questions:
+            return _classify_credential(request)
+        verification_calls.append(set(questions))
+        return httpx.Response(
+            200, json={"answers": {"valid_period": {"choice": decision, "confidence": confidence}}}
+        )
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    ocr = respx.post(_OCR).mock(side_effect=[_ocr_response(text) for text in reads])
+    response = _post("parse", _pdf(1), enable_credential_verification=True)
+
+    [page] = _validated_pages(response)
+    [card] = [item for item in page["page_credentials"] if item["card_side"] == "back"]
+    assert card["bbox"] == list(box)
+    assert card["verification_status"] == "cross_checked"
+    assert card["field_sources"]["issuing_authority"] == [
+        {"source": "page_ocr"},
+        {"source": "crop_ocr", "bbox": list(box)},
+    ]
+    assert [entry["source"] for entry in card["field_sources"]["valid_period"]] == list(
+        period_sources
+    )
+    assert card["fields"]["valid_period"] == "2021-01-01-2031-01-01"
+    assert card["needs_review"] == (decision == "mismatch")
+    assert card.get("field_verifications") == (
+        {"valid_period": {"decision": decision, "confidence": confidence}} if decision else None
+    )
+    assert verification_calls == ([{"valid_period"}] if decision else [])
+    assert ocr.call_count == len(reads)
+
+
 @pytest.mark.parametrize("route", ["parse", "parse-whole", "parse-split"])
 @pytest.mark.parametrize("page_ocr", [False, True])
 def test_visual_verification_requires_page_ocr_and_fallback(route, page_ocr):
@@ -989,6 +1176,68 @@ def test_visual_verification_uses_its_own_page_budget(monkeypatch, caplog):
     assert "field_verifications" not in second["page_credentials"][0]
     assert "verification_calls=1" in caplog.text
     assert "low_threshold_layout_calls=0" in caplog.text
+
+
+@respx.mock
+def test_zero_call_skipped_verification_pages_do_not_exhaust_budget(monkeypatch, caplog):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_PAGES", "1")
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_CROPS_PER_PAGE", "1")
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_FALLBACK_MAX_PAGES", "0")
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_RENDER_DPI", "72")
+    caplog.set_level("INFO", logger="uvicorn.error.pdf_parser.page_ocr")
+    front_crop = ((10, 10, 180, 90), "red")
+    back_crop = ((10, 100, 180, 200), "blue")
+
+    def layout(request):
+        payload = json.loads(request.content)
+        [page] = PdfReader(BytesIO(base64.b64decode(payload["file"]))).pages
+        crops = [front_crop, back_crop] if page.mediabox.width == 200 else [back_crop]
+        return _layout_with_crops(crops)
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        assert "card_face" not in questions
+        if "valid_period" not in questions:
+            return _classify_credential(request)
+        return httpx.Response(
+            200, json={"answers": {"valid_period": {"choice": "match", "confidence": 0.98}}}
+        )
+
+    def recognize(request):
+        payload = json.loads(request.content)
+        if payload["max_completion_tokens"] != 4096:
+            return _ocr_response(_SYNTHETIC_BACK)
+        data_url = payload["messages"][0]["content"][0]["image_url"]["url"]
+        with Image.open(BytesIO(base64.b64decode(data_url.split(",", 1)[1]))) as rendered:
+            text = {
+                200: _SYNTHETIC_PAIR,
+                210: f"{_SYNTHETIC_PAIR}\n{_SYNTHETIC_BACK.replace('2020', '2021')}",
+                220: "附件 标题",
+            }[rendered.width]
+        return _ocr_response(text)
+
+    respx.post(_LAYOUT).mock(side_effect=layout)
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    respx.post(_OCR).mock(side_effect=recognize)
+    response = _post("parse", _pdf(3), enable_credential_verification=True)
+
+    first, second, third = _validated_pages(response)
+    [back] = [card for card in first["page_credentials"] if card["card_side"] == "back"]
+    assert back["field_verifications"] == {"valid_period": {"decision": "unlocated"}}
+    assert back["needs_review"] is False
+    backs = [card for card in second["page_credentials"] if card["card_side"] == "back"]
+    assert len(backs) == 2
+    for card in backs:
+        assert card["field_verifications"] == {"valid_period": {"decision": "ambiguous"}}
+        assert card["needs_review"] is True
+    [back] = third["page_credentials"]
+    assert back["field_verifications"] == {
+        "valid_period": {"decision": "match", "confidence": 0.98}
+    }
+    assert "verification_pages=1" in caplog.text
+    assert "verification_calls=1" in caplog.text
+    assert "verification_crop_limit=1" in caplog.text
+    assert "verification_ambiguous=1" in caplog.text
 
 
 @respx.mock
