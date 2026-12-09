@@ -118,23 +118,23 @@ blocked_by: []
 
 #### 3A. 方案 1：仅复核已有明确单面 `bbox` 的卡面（先行实施）
 
-- [ ] **最小闭环编排（零短路改动、零二次补读）**：
+- [x] **最小闭环编排（零短路改动、零二次补读）**：
   - 保持 [credential_fallback.py](../../../src/pdf_parser/credential_fallback.py) 现有两条短路路径、`merge_reads()` 与 `_recheck()` 原封不动。
   - 在 `_supplement_page()` 中维护本次已读裁图的内存映射 `crops_by_bbox: dict[BBox, Crop]`，于结果收尾阶段仅对同时满足以下条件的条目发起至多 1 次 `d3-flash` 字段复核：
     1. `credential_type == "mainland_id_card"` 且 `card_side == "back"`；
     2. 已有明确单面 `bbox` 且 `bbox in crops_by_bbox`（如商务第 7 页等经过子图补读的卡面）；
     3. `verification_status == "single_read_unverified"` 且 `fields.valid_period` 非空（缺失或格式异常仍走既有按需补读；已 `cross_checked` / `conflict` / `incomplete` 跳过）。
   - 无明确单面 `bbox` 的 `page_ocr` 读齐页在方案 1 中直接跳过复核，不增加调用，也不因此置 `needs_review=true`。
-- [ ] **建设方案 1 与方案 2 共用的底座与契约**：
+- [x] **建设方案 1 与方案 2 共用的底座与契约**：
   - 在 [systemone.py](../../../src/pdf_parser/clients/systemone.py) 新增 `verify_credential_fields(...)`（采用支持单请求多 `questions` 的扩展形态，首期仅发 `valid_period` 单问，返回 `match | mismatch | unclear` 与置信度）；
   - 在 [credential_crops.py](../../../src/pdf_parser/normalization/credential_crops.py) 的 `Crop` 提供复核用高分辨率 JPEG 编码辅助（不走 `336px`）；
   - 在 [models.py](../../../src/pdf_parser/models.py) 为 `PageCredential` 新增可选字段级核验证据（如 `field_verifications`，关闭复核时 `exclude_if` 省略），记录字段视觉判定与置信度；保持卡面级 `verification_status` 继续反映 OCR 读数来源；当视觉判定为 `mismatch` 或 `unclear` 时置 `needs_review=true`，视觉 `match` 保留为辅助证据且不改变自动放行条件；
   - 同步更新 [validate_result.py](../../scripts/validate_result.py)（关闭复核保持原 `needs_review` 强等式；输出 `field_verifications` 时校验 `needs_review == (status in {"incomplete", "conflict"} or any 视觉 mismatch/unclear)`）、[docs/api.md](../../../docs/api.md#实体证件按需补读)、[invariants.md](../../architecture/invariants.md) 与双平台配置；
   - 在脱敏日志补充复核指标：`verification_calls`、`verification_match`、`verification_mismatch`、`verification_unclear`、`verification_ms`、`verification_retries`。
-- [ ] **3A 验证与进入 3B 的门控**：
+- [x] **3A 验证**：
   - 补齐离线单测（开关关闭/开启、`match`/`mismatch`/`unclear`、低置信转 `unclear`、无 `bbox` 跳过、`cross_checked` 跳过、配置同步及 502/504 失败传播）；
   - 在 T4 隔离网关复测：关闭开关响应与基线一致；开启开关在商务第 7 页（正确正例 + 合法篡改负例）上正例放行、篡改负例进入 `needs_review=true`；商务第 6 页与技术第 5/9/13/16 页调用数为零且零误报；47/87 页回归通过严格契约并记录耗时与预算余量；
-  - **3A 验收通过且下游确认 `field_verifications` 与 `needs_review` 新契约后，方可进入阶段 3B。**
+- [ ] **进入 3B 的门控**：下游确认 `field_verifications` 与 `needs_review` 新契约后，方可进入阶段 3B。
 
 #### 3B. 方案 2：扩展至 `0.5` 裁图合问定位与不一致按需单图补读（3A 通过后实施）
 
@@ -197,6 +197,18 @@ blocked_by: []
   将卡面单独提取后的字段与基线 `page_credentials` 比较，两页双面均逐字段一致。两个毕业证
   片段均保留标题、毕业表述、学业信息和证书编号标签。真实页以脱敏结构核验，未完成逐字人工真值
   核对。脱敏统计见本地 `output/smoke/t4-credential-ocr-stage2-segments-2026-12-09.json`。
+- 2026-12-09 阶段 3A 运行时代码提交 `2aee311` 和 `c1f5331`。通过规范与契约评审后，
+  为视觉复核增加单面裁图形状过滤，并令严格校验器拒绝空证据和无单面坐标的证据。Harness、
+  Ruff 格式、Ruff 静态检查和全量 Pytest（270 项，含真实 Compose CLI 配置检查）通过。
+- 2026-12-09 T4 隔离网关从 `c1f5331` 启动，复用 `1c58e67` 现网推理服务。商务第 6／7 页
+  复核关闭态与现网响应一致（排除 `parse_time`），复核调用为零。第 7 页正确候选判为
+  `match`（0.969），合法篡改候选判为 `mismatch`（0.964）并进入人工复核。两次各调用
+  一次，复核耗时分别为 117.6 毫秒和 71.4 毫秒，零重试，均沿用原有一次布局回查、两次子图 OCR。
+  正例与独立 OCR 参照吻合。评测采用跨引擎一致参照和内存合成篡改负例，未取得人工真值。
+- 2026-12-09 商务第 6 页及技术第 5／9／13／16 页无单面 `bbox`，零复核调用、零新增复核告警。
+  技术 47 页和商务 87 页全量回归均 HTTP 200，页序、正文与引用等严格契约通过。耗时
+  34.142／82.264 秒，1200 秒预算分别余 1165.858／1117.736 秒。常规 CLI 烟测通过，
+  隔离网关已清理。 [T4 隔离验收及脱敏证据](../../operations/remote-state.md#2026-12-09-t4-cuda-证件-ocr-阶段-3a)
 
 ## 意外发现
 
@@ -215,6 +227,9 @@ blocked_by: []
   - 阶段 3A（方案 1）先仅复核已有明确单面 `bbox` 的单读 `valid_period`，零短路改动、零二次补读，优先打通共用接口、高分辨率裁图转码、字段级证据模型与 `validate_result.py` 新契约；
   - 阶段 3B（方案 2）在 3A 验收且契约获下游确认后启动，先离线验证 `0.5` 单请求合问面别+有效期准确率，再接入生产短路前定位与不一致单图补读，严防同错反升级为 `cross_checked`；
   - 保持「视觉一致仅作辅助证据、不作自动放行依据；冲突与视觉告警均进 `needs_review`」的产品底线。
+- **阶段 3A 叠加条件**：复核独立限额为每份文档默认 8 个合资格页，子图采用 1024px RGB JPEG、
+  10 秒调用预算和最多一次传输重试。沿用既有 OCR 单面定位，对长短边比在 1.35 至 2.25 之外的
+  框跳过复核，降低 OCR 只读出合框一面时的误调用风险。该几何过滤不能独立确认卡面数。
 - **计划治理分工**：本文件仅作阶段实施执行单，完成后归档并回写稳定结论至 `2026-12-08-credential-ocr-follow-up.md` 和 `2026-12-07-page-level-document-ocr.md`。
 
 ## 恢复与回滚
@@ -226,4 +241,6 @@ blocked_by: []
 阶段 1 已验收。T4 运行 `1c58e67`，常规 CLI、关键页开关对照和 47／87 页全量回归均通过。
 阶段 2 已完成基线对照和离线试切。用户确认后的 [HTTP 试接入](../archive/2026-12-09-credential-segments-http.md)
 已通过 T4 隔离验证，正式发布仍待人工确认真实页的片段边界。
-阶段 3A 和 3B 等待各自的实施与验收门控。
+阶段 3A 已通过本地和 T4 隔离验收。复核默认关闭，开启后在合资格卡面返回
+`field_verifications.valid_period`，视觉不一致或无法确认时将 `needs_review` 置为 `true`。
+阶段 3B 等待下游确认此契约。
