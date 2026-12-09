@@ -193,6 +193,16 @@ def test_result_validator_enforces_review_for_ocr_and_visual_decisions(
     credential["needs_review"] = not review_expected
     with pytest.raises(validator.ContractValidationError, match="needs_review"):
         validator.validate(payload)
+    if decision is not None:
+        credential["needs_review"] = review_expected
+        evidence = credential["field_verifications"]
+        credential["field_verifications"] = {}
+        with pytest.raises(validator.ContractValidationError, match="field_verifications"):
+            validator.validate(payload)
+        credential["field_verifications"] = evidence
+        del credential["bbox"]
+        with pytest.raises(validator.ContractValidationError, match="located"):
+            validator.validate(payload)
 
 
 @pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])

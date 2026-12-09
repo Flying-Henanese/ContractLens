@@ -161,7 +161,7 @@ class PageCredential(BaseModel):
         default_factory=dict, exclude_if=lambda value: not value
     )
     field_verifications: dict[str, CredentialFieldVerification] = Field(
-        default_factory=dict, exclude_if=lambda value: not value
+        default_factory=dict, min_length=1, exclude_if=lambda value: not value
     )
 
 

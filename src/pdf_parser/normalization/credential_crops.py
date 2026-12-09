@@ -36,6 +36,12 @@ class Crop:
     def verification_jpeg(self, max_side: int) -> bytes:
         return self._rgb_jpeg(max_side, quality=95)
 
+    def has_single_face_shape(self) -> bool:
+        short_side, long_side = sorted(self.size)
+        # A square-ish stack or wide strip can contain both faces even when OCR
+        # reads just one. Keep those shapes eligible for the regular OCR path.
+        return 1.35 <= long_side / short_side <= 2.25
+
     def _rgb_jpeg(self, max_side: int, *, quality: int) -> bytes:
         try:
             with Image.open(BytesIO(self.content)) as image, BytesIO() as output:

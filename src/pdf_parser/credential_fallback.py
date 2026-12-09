@@ -285,6 +285,8 @@ class CredentialFallback:
             ):
                 continue
             crop = crops_by_bbox.pop(result.bbox)
+            if not crop.has_single_face_shape():
+                continue
             if not verified_page:
                 self.metrics.verification_pages += 1
                 verified_page = True

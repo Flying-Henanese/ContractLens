@@ -669,6 +669,20 @@ def test_visual_verification_uses_its_own_page_budget(monkeypatch, caplog):
 
 
 @respx.mock
+@pytest.mark.parametrize("box", [(10, 30, 190, 180), (10, 30, 280, 120)])
+def test_visual_verification_skips_possible_composite_crops(box):
+    respx.post(_LAYOUT).mock(return_value=_layout_with_crops([(box, "blue")], page_width=400))
+    respx.post(_CLASSIFIER).mock(side_effect=_classify_credential)
+    respx.post(_OCR).mock(side_effect=[_ocr_response("附件 标题"), _ocr_response(_SYNTHETIC_BACK)])
+    response = _post("parse", _pdf(1), enable_credential_verification=True)
+    assert response.status_code == 200
+    [card] = response.json()["data"]["doc_recognize_result"][0]["page_credentials"]
+    assert card["bbox"] == list(box)
+    assert card["fields"]["valid_period"]
+    assert "field_verifications" not in card
+
+
+@respx.mock
 @pytest.mark.parametrize(
     ("failure", "status", "attempts"),
     [

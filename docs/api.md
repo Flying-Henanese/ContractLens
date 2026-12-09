@@ -171,7 +171,8 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 启用页级 OCR 和证件按需补读，否则返回 HTTP 400。仅通过环境变量开启时，功能随补读生效。
 
 补读完成后，网关只对有明确单面 `bbox`、有效期限非空、OCR 状态为 `single_read_unverified`
-的大陆居民身份证国徽面调用一次逻辑复核。systemone 使用已导出的高分辨率子图和 OCR 候选值
+的大陆居民身份证国徽面调用一次逻辑复核。为避开将双面合框误作单面的情况，复核仅使用长短边比
+在 1.35 至 2.25 之间的裁图。systemone 使用已导出的高分辨率子图和 OCR 候选值
 做视觉比对。`match` 只提供辅助证据，`mismatch` 和 `unclear` 要求人工复核。
 三种判定均保留 OCR 字段值、来源和卡面级 `verification_status`。关闭或跳过复核时省略
 `field_verifications`，并仅由 OCR 状态决定 `needs_review`。

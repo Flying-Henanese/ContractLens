@@ -65,10 +65,15 @@ def _validate_credentials(page: dict[str, Any], width: int, height: int, path: s
         conflicts = credential.get("conflicts", {})
         sources = credential["field_sources"]
         verifications = credential.get("field_verifications", {})
-        if "field_verifications" in credential:
+        if verifications:
             _expect(
-                bool(verifications) and all(fields.get(name) for name in verifications),
-                f"{item_path}.field_verifications must cover populated fields",
+                credential["credential_type"] == "mainland_id_card"
+                and credential["card_side"] == "back"
+                and "bbox" in credential
+                and status == "single_read_unverified"
+                and verifications.keys() == {"valid_period"}
+                and bool(fields.get("valid_period")),
+                f"{item_path}.field_verifications requires a located single-read validity period",
             )
         _expect(
             credential["needs_review"]
