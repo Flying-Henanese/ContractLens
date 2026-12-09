@@ -64,3 +64,13 @@
   记录 502/504 判定与阶段进度。证书对照页的 `page_credentials` 应为空。
 - 完整输入和响应在内存处理。输出到 `output/smoke/` 的报告仅保留页码、框、状态、
   次数、耗时和字段匹配结论。
+
+## 证件视觉复核、文本分段与第 9 页恢复专项烟测
+
+1. **第 9 页重复截断缩图恢复**：使用含第 9 页的技术授权样本或完整 47 页文档提交 `/api/v1/documents/parse-split`（`enable_page_ocr=true`），核对 HTTP 200、`ocr_recoveries=1`（以长边 1800px 重渲染并最多恢复一次）、恢复页保留身份证双面字段及毕业证文本证据。
+2. **有效期限视觉复核（`enable_credential_verification`）**：在 `enable_page_ocr=true`、`enable_credential_fallback=true`、`enable_id_card_ocr=false` 下对照关闭态与开启态（覆盖商务第 6／7 页、技术第 5／9／13／16 页及 47／87 页全量样本）：
+   - 对所有响应在内存中过 `validate_result.py` 与页序校验，核对 `verification_pages`、`verification_calls`、`verification_retries`、`verification_target_ocr_calls` 与 1200 秒预算余量；
+   - 核对开启态下的定位与归属表现（如商务第 6／7 页及技术第 5 页定位判定、`0.5` 未导出背面落入 `unlocated` 不误报、同页多证或 `both` 框标为 `ambiguous` 并置 `needs_review=true`）；
+   - 验证关闭补读时显式传 `enable_credential_verification=true` 返回 HTTP 400。
+3. **请求级证件文本分段（`enable_credential_segmentation`）**：对技术第 5／9／13／16 页等混排样本对照开启与关闭分段两态，核对 `"".join(item["text"] for item in page["page_ocr_contents"])` 与关闭态整页 OCR 逐字一致、标记的 `document_type` 均命中对应 `page_labels`、`page_credentials` 与常规正文／引用不受干扰；验证关闭 `enable_page_ocr` 时显式开启分段返回 HTTP 400。
+4. 完整输入与响应仅在内存中处理，写入 `output/smoke/` 的验证记录仅保留脱敏计数、状态、页码与耗时。

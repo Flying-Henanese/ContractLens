@@ -2,7 +2,44 @@
 
 按倒序（最新在前）记录各会话的功能实现、提交、验证结果和发现的问题，每次追加注明日期、版本和环境。真实样本只记录页码、计数、耗时和比对结论。
 
-记录覆盖自 `2026-12-07` 页级 OCR 一期、`PaddleOCR-VL 1.8` 升级部署到 `2026-12-08` 实体证件按需补读、第 9 页截断恢复与有效期／字段复核治理的连续演进（更早的 `2026-11-30` 子图级 `enable_id_card_ocr` 增强另见对应归档与远端记录）。当前远端分支 `origin/codex/ascend-npu-colocated` 位于 `1218613`，T4 现网统一 Compose 网关运行 `f0818d5`；本地 `HEAD` 为 `0d3b97f`（`3afb823`、`0d3b97f` 尚未推送与部署），工作区另含待提交的 P1 有效期代码／测试／README、T4 1.8 部署记录与本日志。
+记录覆盖自 `2026-12-07` 页级 OCR 一期、`PaddleOCR-VL 1.8` 升级部署到 `2026-12-08` 实体证件按需补读、第 9 页截断恢复与有效期／字段复核治理，以及 `2026-12-09` 分阶段实施、视觉复核修补与 T4 上线的连续演进（更早的 `2026-11-30` 子图级 `enable_id_card_ocr` 增强另见对应归档与远端记录）。当前远端分支 `origin/codex/ascend-npu-colocated` 与 T4 现网统一 Compose 网关均运行 `6d14891`（使用 `PaddleOCR-VL-1.8-0.9B` 与 `PP-DocLayoutV4`）。
+
+## 2026-12-09 分阶段实施、视觉复核修补与 T4 上线
+
+### 实现与提交
+
+按分阶段实施与复核修补路线依次推进阶段 1 基线上线、阶段 2 文本分段与 HTTP 试接入、阶段 3A/3B 有效期限视觉复核及三阶段复核修补，并最终推送部署至 T4 生产网关（各特性入口保持默认关闭，按请求显式开启）。 [分阶段实施归档](../../plans/archive/2026-12-09-credential-ocr-implementation.md) · [HTTP 分段试接入归档](../../plans/archive/2026-12-09-credential-segments-http.md) · [复核修补归档](../../plans/archive/2026-12-09-credential-ocr-review-fixes.md) · [T4 上线观测](../../operations/remote-state.md#2026-12-09-t4-cuda-证件-ocr-复核修补上线)
+
+| 里程碑与提交 | 内容 | 交付状态 |
+| --- | --- | --- |
+| 阶段 1 基线上线<br>`6284b48`、`1c58e67`、`1ef83d0` | 落地大陆二代证有效期法定规则与签发年龄弱告警、更新验收文档；T4 从 `f0818d5` 更新至 `1c58e67` 并通过 47／87 页及第 6／7／9 页基线验收 | 已推送并部署至 T4（阶段 1 现网基线） |
+| 阶段 2 文本分段与 HTTP 试接入<br>`ee185a3`、`3f57123`、`51d054a`、`c34e709`、`168af48`、`2825078` | 实现纯文本分段 `credential_segments.py`（`"".join` 无损拼接）及默认关闭的请求级参数 `enable_credential_segmentation`，完成第 5／9 页离线与隔离网关对照 | 已推送，随 `6d14891` 上线 T4（默认关闭） |
+| 阶段 3A 已有单面 `bbox` 视觉复核<br>`2aee311`、`c1f5331`、`5846944` | 新增 `enable_credential_verification`、`field_verifications` 与单面宽高比过滤（1.35–2.25），完成商务第 7 页正例 `match` 与合法篡改负例 `mismatch` 隔离验收 | 已推送，随 `6d14891` 上线 T4（默认关闭） |
+| 阶段 3B `0.5` 合问定位与按需单图补读<br>`19c1180`、`ce383fa`、`6594ffe`、`d6935fc`、`c2169ec` | 完成 111 次离线定位实验并确立任意置信度 `both` 阻断唯一归属；接入已读齐页 `0.5` 裁图定位、`mismatch` 单图补读与防反升级状态机（同错保持 `single_read_unverified` + `needs_review=true`） | 已推送，随 `6d14891` 上线 T4（默认关闭） |
+| 复核修补与 T4 正式上线<br>`6d14891` | 修复签发机关 `cross_checked` 掩盖单读 `valid_period`、解耦多证页无坐标国徽面防误合并、改为仅实际发起 `systemone` 复核（且 JPEG 编码成功后）才计 `verification_pages`、归类目标补读重试至 `verification_retries` 并补空文本告警 | 已推送并部署至 T4（当前现网版本） |
+
+### 验证结果
+
+`6d14891` 通过本地四项门槛（`harness_lint.py`、`ruff format --check .`、`ruff check .` 与全量 **315 项 Pytest**）。T4 CUDA Compose 从 `1c58e67` 快进至 `6d14891` 后重建网关容器，三个容器均健康（`8888/openapi.json`、`8880/health` 与 `8118/v1/models` 均 HTTP 200），CLI 直连 `8880` 解析一页合成 PDF 用时 1.023 秒并通过严格契约。三个文档入口均包含复核与分段开关；经 `/api/v1/documents/parse-split` 执行的 11 次 HTTP 验收均返回 200，并在内存中通过严格契约和页序校验：
+
+| 用例 | T4 正式上线实测结果（`6d14891`） |
+| --- | --- |
+| 技术样本 47 页（复核关／开） | 墙钟 `35.122 / 34.731` 秒（1200 秒预算余量 `1165.269` 秒）；开启态实际复核 4 页 6 次、耗时 `864.7 ms`，零复核重试与零目标补读；第 5 页 `match`，第 9、16 页 `unlocated`，第 13 页 `ambiguous` 进入人工复核；第 9 页 `1800px` 缩图恢复 1 次，保留双面与毕业证证据。 |
+| 商务样本 87 页（关／开／关补读） | 墙钟 `84.048 / 83.732` 秒（关闭补读 `80.250` 秒，省略 `page_credentials`；开启态预算余量 `1116.268` 秒）；开启态实际复核 2 页 3 次、耗时 `391.3 ms`，零复核重试与零目标补读；第 6、7 页均 `match`（号码与有效期两端均与独立参照一致），第 7 页 `0.4` 回查 1 次补齐双面，第 61 页证书对照 `page_credentials` 为空。 |
+| 技术第 5、9、13、16 页分段对照 | 开启 `enable_credential_segmentation=true` 后，第 5、9 页各识别两条身份证片段和一条证书片段；`"".join` 拼接所得整页 OCR 与关闭态逐字一致。 |
+
+### 发现的问题与结论边界
+
+| 发现 | 证据与处理 |
+| --- | --- |
+| 真实纠错率尚待人工真值 | 6 个真实页在 1.8 下未观测到 `valid_period` 真实错读，阶段 3A／3B 纠错验证仍基于跨引擎一致参照与内存合法篡改负例，真实纠错收益待人工真值或真实错读样本评估。 |
+| 分段边界仍待人工逐字核对 | 请求级分段试接入默认关闭且原文可逐字无损拼接，正式转正前仍需人工核对真实页的分段边界与片段归属。 |
+| 独立请求间偶发版面差异 | 技术第 36 页在两次独立全量请求间存在版面输出差异（与阶段 3B 隔离观测一致），页级 OCR 原文及标签一致。 |
+
+### 脱敏记录索引
+
+- 阶段 1–3B 验收：阶段 1 `output/smoke/t4-credential-ocr-stage1-2026-12-09.json`；阶段 2 `output/smoke/t4-credential-ocr-stage2-segments-2026-12-09.json`、`output/smoke/t4-credential-segments-http-2026-12-09.json`；阶段 3A `output/smoke/t4-credential-ocr-stage3a-2026-12-09.json`；阶段 3B `output/smoke/t4-credential-ocr-stage3b-location-2026-12-09.json`、`output/smoke/t4-credential-ocr-stage3b-2026-12-09.json`。
+- `6d14891` 上线验收与脱敏结构样例：`output/smoke/t4-credential-ocr-review-fixes-6d14891.json`、`output/smoke/t4-credential-page-examples-6d14891.json`。
 
 ## 2026-12-08 身份证有效期校验与字段复核盲测
 
@@ -12,8 +49,8 @@
 
 | 提交 | 内容 | 交付状态 |
 | --- | --- | --- |
-| `0d3b97f` · `docs(harness): 记录证件 OCR 字段复核结论` | 新建后续活动计划（含 P0–P3 优先级、P0 第 9 页诊断与 47／87 页验收记录、P1 复核结论与契约提案），归档一期补读计划并新建一期验收报告，同步更新页级计划、`remote-state.md` 及索引 | 本地提交（未推送、未部署），提交快照通过 Harness 校验 |
-| 待单独提交 | 有效期确定性规则、31 项新单测与既有回归（`credentials.py`、`test_credential_valid_period.py`、`test_page_ocr.py`）及根目录 README | 工作区未提交，本地和 T4 隔离网关验收通过 |
+| `0d3b97f` · `docs(harness): 记录证件 OCR 字段复核结论` | 新建后续活动计划（含 P0–P3 优先级、P0 第 9 页诊断与 47／87 页验收记录、P1 复核结论与契约提案），归档一期补读计划并新建一期验收报告，同步更新页级计划、`remote-state.md` 及索引 | 2026-12-08 提交，后续随 `1c58e67` 推送并上线 T4 |
+| `6284b48` · `fix: 校验证件 OCR 的身份证有效期限` | 有效期确定性规则、31 项新单测与既有回归（`credentials.py`、`test_credential_valid_period.py`、`test_page_ocr.py`）及根目录 README（同日伴随 `1c58e67` 记录 T4 1.8 部署与归档） | 2026-12-09 提交并随 `1c58e67` 推送上线 T4 |
 
 ### 验证结果
 
@@ -42,7 +79,7 @@ d3-flash 的字段级图文核验目前仅完成独立盲测。生产链路中�
 
 | 提交 | 内容 | 交付状态 |
 | --- | --- | --- |
-| `3afb823` · `fix: 整页 OCR 重复截断时缩图恢复` | 网关缩图恢复、离线回归、README、API 契约和架构不变量说明 | 本地提交（未推送，T4 现网仍运行 `f0818d5`），T4 隔离网关验收通过；对应验收记录后随 `0d3b97f` 入库 |
+| `3afb823` · `fix: 整页 OCR 重复截断时缩图恢复` | 网关缩图恢复、离线回归、README、API 契约和架构不变量说明 | 2026-12-08 提交（验收记录随 `0d3b97f` 入库），后续随 `1c58e67` 推送并上线 T4 |
 
 ### 验证结果
 
@@ -121,7 +158,7 @@ T4 使用 PaddleOCR-VL-1.8-0.9B 与 PP-DocLayoutV4，通过 `POST /api/v1/docume
 | --- | --- | --- |
 | `1e1e5b8` · `feat(pipeline): upgrade to PaddleOCR-VL-1.8 with PP-DocLayoutV4` | 切换 Pipeline 配置、双平台 Compose、启动脚本、网关默认模型与文档至 1.8 与 PP-DocLayoutV4 | 已推送（2026-12-03），2026-12-08 部署到 T4 |
 | `2ecee38` · `build(deploy): pin PaddleOCR 3.8 image tags and paddleocr dependency` | 固定 CUDA／Ascend 3.8 镜像标签与 `paddleocr[doc-parser]` 依赖版本，保留旧镜像回退 | 已推送（2026-12-03），2026-12-08 部署到 T4 |
-| 待单独提交 | T4 1.8 部署归档计划与远端观测记录（`2026-12-08-t4-paddleocr-vl18.md`、`remote-state.md`） | 工作区未提交，T4 部署与摸底已完成 |
+| `1c58e67` · `docs(harness): 收口证件 OCR 验收记录与分阶段计划` | T4 1.8 部署归档计划与远端观测记录（`2026-12-08-t4-paddleocr-vl18.md`、`remote-state.md`） | 2026-12-09 随阶段 1 收口提交并推送上线 T4 |
 
 ### 验证结果
 

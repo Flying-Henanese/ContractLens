@@ -41,7 +41,8 @@ blocked_by: []
 
 ## 当前事实与约束
 
-- **现有证件增强与输出契约**：现有 `enable_id_card_ocr` 使用 PaddleX 已裁出的 `image` 子图进行分类，命中后直连 vLLM 做子图 OCR，生成带坐标与引用的 `IdCard` / `IdCardOffshore` 写入 `document_details`。当前 `src/pdf_parser/models.py` 的 `PageResult` 仅包含 `page_num`、`document_content`、`image_width`、`image_height`、`document_details`、`content_references`、`parse_time`，尚无页级标签或整页 OCR 文本字段；`document_details` 是元素级版面块列表（供正文拼装与跨页表格位置分析使用）。
+- **当前上线状态（2026-12-09）**：第一阶段（页级分类与直连 vLLM 整页 OCR，含 `3afb823` 第 9 页缩图恢复）、实体证件按需补读（`page_credentials`）、有效期限视觉复核（默认关闭）及第二阶段请求级 HTTP 证件文本分段试接入（`enable_credential_segmentation`，默认关闭）均已随 `6d14891` 上线 T4 CUDA Compose 网关。本计划当前仅余第二阶段正式转正前的人工真实页分段边界核对与下游确认；以下条目保留立项基线背景。
+- **现有证件增强与输出契约（立项基线）**：现有 `enable_id_card_ocr` 使用 PaddleX 已裁出的 `image` 子图进行分类，命中后直连 vLLM 做子图 OCR，生成带坐标与引用的 `IdCard` / `IdCardOffshore` 写入 `document_details`。当前 `src/pdf_parser/models.py` 的 `PageResult` 仅包含 `page_num`、`document_content`、`image_width`、`image_height`、`document_details`、`content_references`、`parse_time`，尚无页级标签或整页 OCR 文本字段；`document_details` 是元素级版面块列表（供正文拼装与跨页表格位置分析使用）。
 - **47 页真实样本核验现状**：第 5、9、13、16、18 页均未产出完整证件子图；第 5、9、13、16、18 页开启 `useOcrForImageBlock=true` 后，所有 `image` 块均未出现证件标签（且含 `<div><img .../></div>` HTML 包装，第 18 页耗时升至 15.66 秒）。第 9 页用 `useLayoutDetection=false`、`promptLabel="ocr"` 调用 T4 PaddleX 后，整页文本中的号码与独立读数一致；第 16 页普通正文已读对号码（首版接受其命中后仍补跑一次的成本）。目前仅第 9、16 页完成过整页 OCR 实测（单页版面解析约 2.4–2.6 秒，整页 OCR 约 18–20 秒），**第 5、13、18 页及典型证书页尚未实测整页 OCR 效果与耗时**。 [T4 逐阶段诊断](../archive/2026-12-07-t4-id-card-stage-diagnosis.md)
 - **串行队列与补跑通道权衡**：T4 `paddleocr-vl-api` 启用 `SERVING_SERIAL_PIPELINE_CALLS = True`（单线程 FIFO 队列），命中页回打 `/layout-parsing` 会与常规解析竞争同一队列导致队头阻塞；直连同栈 `paddleocr-vlm-server:8118` 可利用 vLLM 多卡 DP 与 Continuous Batching，但会跳过 `DocPreprocessor`（方向纠正与 UVDoc 展平）。因此在第一阶段通过同一样本的 A/B 实测再决定最终补跑通道。 [证件子图增强实测](../archive/2026-11-30-id-card-ocr-enhancement.md)
 - **页级分类能力待测**：页级 `d3-flash` 的召回、误报、输入分辨率和并发尚待实测，子图分类的 `336px` 缩略图尺寸与阈值不能直接复用。
@@ -72,8 +73,7 @@ blocked_by: []
 
 ### 第二阶段：证件文本分段与元素分类
 
-2026-12-08 已在 T4 的 1.8 与 PP-DocLayoutV4 上交付自动卡面定位和漏读补读。本节继续跟踪分段和
-兼容输出。第 9 页在 1.8 上的整页 OCR 截断需先解决，再执行该页的真实混排验收。
+2026-12-08 已在 T4 的 1.8 与 PP-DocLayoutV4 上交付自动卡面定位和漏读补读，第 9 页 1.8 重复截断亦已于 `3afb823` 修复。2026-12-09 第二阶段已完成离线试切与默认关闭的请求级 HTTP 试接入（随 `6d14891` 上线 T4），现行焦点为人工核对真实页分段边界与决定是否转正。
 [一期补读归档](../archive/2026-12-08-credential-ocr-fallback.md) · [第 9 页诊断计划](2026-12-08-credential-ocr-follow-up.md#1-定位第-9-页整页-ocr-截断)
 
 在第一阶段验收后，针对已命中的页面做证件级划分。T4 的早期 1.6 测试中，第 9 页曾在一个整页 `ocr` 块中返回身份证正反面和毕业证书文字，其 `block_bbox` 覆盖整页。页标签可帮助缩小候选类型，单份证件的起止边界还需根据文本和可用的版面证据确定。
@@ -115,6 +115,7 @@ blocked_by: []
 - 2026-12-07：T4 运行 47 页全量分类和合成对照。三个独立选择题在 1536 像素下完整返回，阈值应用后 7 页命中。第 5、9、13、16 页包含身份证标签，第 18 页包含电子证照标签。合成正文提及及表格/印章页未触发。已验证项目镜像源提供 Linux amd64 与 arm64 的 PDFium wheel，CUDA 和 Ascend 共用网关锁文件。
 - 2026-12-07 完成首期实现与 T4 隔离端到端验收。47 页样本在关闭、仅开页级、双开关三个状态分别耗时 247.68、290.43、284.76 秒，三份响应通过契约校验。两个开启态均命中 7 页、补跑 7 次，四个独立号码基准全部匹配。上游分支已包含 1.8 升级，本次验收复用 T4 仍运行的 1.6 推理服务。 [T4 实测](../../operations/remote-state.md#2026-12-07-t4-cuda-页级-ocr-隔离验证)
 - 2026-12-07 第 9 页的直连 vLLM 输出中，毕业证书位于两组身份证正反面字段之间。二期需要按字段和文本边界分段，正反面归属另行核对。
+- 2026-12-09 完成第 9 页缩图恢复、阶段 2 文本分段离线试切与请求级 HTTP 试接入（`168af48`、`2825078`），并随 `6d14891` 上线 T4 生产网关。实测技术第 5、9 页各输出两条身份证片段与一条证书片段，第 5、9、13、16 页 `"".join` 拼接与关闭态整页 OCR 逐字一致，等待人工核对真实页分段边界后决定是否转正。 [T4 上线观测](../../operations/remote-state.md#2026-12-09-t4-cuda-证件-ocr-复核修补上线)
 
 ## 意外发现
 
@@ -139,6 +140,7 @@ blocked_by: []
 
 ## 结果总结
 
-一期已通过本地检查与 T4 1.6 推理栈的隔离网关验收。T4 已部署 1.8，并交付实体证件漏读补读。
-证件文本划分、歧义回退和下游消费仍待验收。第 9 页真实混排验收在整页 OCR 截断诊断后继续。
-[远端记录](../../operations/remote-state.md) · [补读交付归档](../archive/2026-12-08-credential-ocr-fallback.md)
+## 结果总结
+
+一期（页级分类与直连 vLLM 整页 OCR）、实体证件按需补读、`3afb823` 第 9 页缩图恢复以及默认关闭的第二阶段 HTTP 证件文本分段试接入（`enable_credential_segmentation`）均已随 `6d14891` 在 T4 CUDA 网关上线并通过实测；第 5／9 页分切所得片段可逐字无损拼回原文且结构化字段保持一致。本计划仅余正式转正前的人工真实页分段边界核对与下游消费确认。
+[远端记录](../../operations/remote-state.md) · [补读交付归档](../archive/2026-12-08-credential-ocr-fallback.md) · [HTTP 分段试接入归档](../archive/2026-12-09-credential-segments-http.md)
