@@ -1,0 +1,200 @@
+---
+status: active
+owner: Codex
+created: 2026-12-09
+updated: 2026-12-09
+scope:
+  - src/pdf_parser/normalization/credentials.py
+  - src/pdf_parser/credential_fallback.py
+  - src/pdf_parser/normalization/credential_crops.py
+  - src/pdf_parser/clients/systemone.py
+  - src/pdf_parser/page_ocr.py
+  - src/pdf_parser/models.py
+  - src/pdf_parser/config.py
+  - src/pdf_parser/api.py
+  - compose.yaml
+  - compose.ascend.yaml
+  - .env.template
+  - .env.ascend.template
+  - tests/test_credential_valid_period.py
+  - tests/test_page_ocr.py
+  - tests/test_container_config.py
+  - tests/test_harness.py
+  - README.md
+  - docs/api.md
+  - .harness/scripts/validate_result.py
+  - .harness/operations/remote-state.md
+  - .harness/architecture/invariants.md
+supersedes:
+  - .harness/architecture/invariants.md §仓库与部署边界第 3 条与 §输出与引用第 7 条（仅在阶段 3 启用字段视觉复核并接入 HTTP 时：新增 systemone 字段级视觉复核调用与字段级核验证据，允许视觉 mismatch/unclear 触发 needs_review=true）
+  - docs/api.md §实体证件按需补读 与 .harness/scripts/validate_result.py 中 needs_review 严格等于 status in {"incomplete", "conflict"} 的约束（仅在阶段 3 复核开关开启时扩展；关闭态维持原契约）
+blocked_by: []
+---
+
+# 12 月 9 日证件 OCR 实施计划
+
+## 目标与用户价值
+
+按风险由低到高分三阶段推进证件 OCR 收口与演进：
+
+1. **阶段 1（基线收口与 T4 交付，当日必达）**：将已通过隔离验证的第 9 页缩图恢复（`3afb823`）和身份证有效期确定性规则整理为干净提交，推送并按完整工作流更新 T4 现网、完成全量回归并回写远端状态。
+2. **阶段 2（混排文本分段，先门控再试切）**：以下游对技术样本第 9 页与第 5 页现有输出的消费确认为 Go/No-Go 门控；仅当下游明确需要独立证件文本片段时，按定死的无损拼接与回退契约开展最小范围离线试切。
+3. **阶段 3（字段视觉复核，先方案 1，验收通过后再推进方案 2）**：以大陆居民身份证 `valid_period` 为试点，分两步推进默认关闭的 `d3-flash` 字段级视觉复核：
+   - **阶段 3A（方案 1，先行实施）**：仅对已进入补读且拿到明确单面 `bbox` 的卡面做后置只读视觉复核，不改动既有短路路径、不触发二次补读，以最低复杂度先打通复核客户端、高分辨率裁图转码、字段级证据模型、契约校验与脱敏指标，验证错读拦停（转 `needs_review`）能力；
+   - **阶段 3B（方案 2，3A 验收通过后再推进）**：先通过离线脚本验证 `0.5` 常规布局裁图的「单请求合问面别 + 有效期」定位准确率，过关后再扩展到 `page_ocr` 读齐页的复核及视觉不一致按需单图补读，补齐防同错反升级状态机。暂缓主动触发 `0.4` 布局回查的方案 3。
+
+本计划是分阶段实施执行单；阶段完成后归档本文件，并将稳定决策与验证结论回写至[证件 OCR 后续治理](2026-12-08-credential-ocr-follow-up.md)（P0/P1 长期权威）和[页级 OCR 二期](2026-12-07-page-level-document-ocr.md#第二阶段证件文本分段与元素分类)（文本分段长期权威）。
+
+## 当前事实与约束
+
+- **Git 与工作区基线**：制订计划时，本地 `HEAD` 为 `0d3b97f`（包含第 9 页截断修复 `3afb823`），远端分支 `origin/codex/ascend-npu-colocated` 停留在 `1218613`，T4 现网统一 Compose 网关运行 `f0818d5`（本地提交均未推送与部署，部署前以实查为准）。当前工作区同时包含两类未提交改动：① `valid_period` 确定性规则、测试与 `README.md`（[docs/api.md](../../../docs/api.md#实体证件按需补读) 尚待同步）；② 7 个 12-08 遗留 `.harness/` 文档与索引文件（彼此存在本地链接依赖）。详情见[开发日志](../../reports/investigations/2026-12-08-credential-ocr-development-log.md)。
+- **混排页面与分段约束**：技术样本第 9 页（1800px 恢复后 `front_certificate_back_in_order=false`）和第 5 页均属于身份证 + 证书混排页，两页的 `page_ocr_contents` 与常规 `document_content` 均已保留证书正文，`page_credentials` 按单面交付结构化身份证字段。当前 [credential_fallback.py](../../../src/pdf_parser/credential_fallback.py) 使用 `"\n".join(...)` 拼接 `page_ocr_contents`，[models.py](../../../src/pdf_parser/models.py) 的 `PageOcrContent.document_type` 仅支持 `"id_card" | "certificate"`。
+- **真实样本真值与裁图覆盖基线**：
+  - 现有 6 个真实身份证页（商务第 6/7 页，技术第 5/9/13/16 页）在 `PaddleOCR-VL-1.8` 下的 `valid_period` 均与跨引擎独立参照一致（**真实模型错读数为 0**，商务第 7 页旧差异系一次性参照脚本漏解析一端日期）；且 `human_reference_available: false`（人工真值尚未补齐）。
+  - 在常规 `0.5` 布局下：商务第 6 页导出 2 张完整单面卡图（但 [systemone.py](../../../src/pdf_parser/clients/systemone.py) 现有 `classify()` 不区分正反面），商务第 7 页因整页漏读已走 `0.4` 补读并拿到双面 `bbox`；技术第 9/16 页在 `0.5` 下无身份证单面裁图（仅 `0.4` 检出），技术第 5 页仅检出 1 个卡面框，第 13 页正反面粘连为宽框（多卡框按 [credentials.py](../../../src/pdf_parser/normalization/credentials.py) 剥离 `region_bbox`）。
+  - `d3-flash` 字段级判断已有 44 次只读盲测（`0.75` 阈值下假通过 0/27、假告警 0/15、无法确认 4/44；无目标双卡图曾以约 `0.858` 置信度误判一致）。**严禁对无定位双卡图直接核验，也不得复用子图分类的 `336px` 缩略图尺寸。**
+- **系统边界与契约约束**：沿用首轮 `0.5` 加按需 `0.4` 布局策略、1200 秒文档预算与 fail-fast 502/504 语义（[系统不变量](../../architecture/invariants.md)）。现行 [validate_result.py](../../scripts/validate_result.py) 强校验 `needs_review == (status in {"incomplete", "conflict"})`；任何新增 `page_ocr_` 前缀 `Settings` 字段均受 [test_container_config.py](../../../tests/test_container_config.py) 强校验，须同步更新 CUDA/Ascend Compose 与 `.env*.template`。真实图像、原文与字段值仅在内存中处理。
+
+## 会话执行指引
+
+本计划按 **4 个独立新会话** 串行执行（`阶段 1` → `阶段 2` → `阶段 3A` → `阶段 3B`）。每个新会话只需在首条消息中指定要执行的阶段编号（例如：`请按 .harness/plans/active/2026-12-09-credential-ocr-implementation.md 执行阶段 1`），无需重复粘贴长提示词。
+
+### 通用执行约束
+
+- **先读后做、严格定界**：每个会话开始时必须先阅读根 [AGENTS.md](../../../AGENTS.md) 与本计划全文，**仅执行用户指定的单个阶段，严禁越界提前实现下一阶段**。
+- **遇门控必须暂停**：遇到下表规定的「中途确认点」时，必须停下并汇报脱敏结果，待用户明确回复确认后再在同一会话内继续，不得自行替用户拍板门控或越权推送/部署。
+- **数据安全**：真实样本图像、OCR 原文和字段值仅在内存中处理，不落盘、不输出到日志或回复文本中。
+- **收尾门槛与衔接**：每个阶段结束前必须通过本地 4 项交付门槛（`harness_lint`、`ruff format --check`、`ruff check`、全量 `pytest`；若 macOS 沙箱下 `tests/test_ascend_replicas.py` 无法访问 Docker Compose v2 CLI，须在具备 Docker CLI 权限的环境中跑通全量测试），并将本阶段提交 SHA、验收数据与结论回写本计划「进度记录」及对应文档，保证下一个新会话开箱即接。
+
+### 分阶段边界与确认点
+
+| 阶段 | 本会话必做范围 | 严禁越界 | 中途确认点（遇此暂停） | 收尾回写 |
+| --- | --- | --- | --- | --- |
+| **阶段 1** | 同步补齐 `docs/api.md` 有效期规则与弱告警说明；拆分为提交 A（运行时基线）与提交 B（7 个 `.harness/` 文档）并各自过本地 4 项门槛；推送后按统一 Compose 更新 T4（不重建镜像）；完成常规 CLI、商务第 6/7 页、第 9 页两态与 47/87 页全量回归 | 不进入阶段 2/3；不执行 `docker.sh build`；不将临时参照脚本提交到生产代码 | 提交 A/B 完成且本地门槛全绿后，**推送前先汇报两笔 SHA 与 diff 摘要**，待用户确认后再推送并更新 T4 | 回写 [远端状态](../../operations/remote-state.md) 与本计划进度记录 |
+| **阶段 2** | 先用 T4 基线在内存核对技术第 9/5 页输出并整理脱敏结构对照；门控通过后再按 `"".join` 无损拼接契约与回退规则完成最小范围离线试切及 6 类合成用例验证 | 未经确认不写试切代码；不直接修改 HTTP 生产接口；不进入阶段 3 | **① 下游 Go/No-Go 门控前暂停**（汇报第 9/5 页现有覆盖，若确认无需分段则直接结束本阶段）；**② 离线试切完成后暂停**，待用户决定是否另开任务接入 HTTP | 更新本计划进度与决策记录 |
+| **阶段 3A** | 实现方案 1：在 `_supplement_page()` 维护 `crops_by_bbox`，仅对 `mainland_id_card` + `back` + 已有单面 `bbox` + `single_read_unverified` + 非空 `valid_period` 发起至多 1 次 `d3-flash` 复核；建设共用底座（支持多 `questions` 的 `verify_credential_fields()`、高分辨率裁图编码、默认关闭开关 `enable_credential_verification`、`field_verifications`、`validate_result.py`/文档与双平台配置同步）；完成离线单测与 T4 隔离验证 | 不改动 `credential_fallback.py` 现有两条短路、`merge_reads()` 与 `_recheck()`；不复用 `336px` 缩略图；不提前实现 3B | 完成 3A 本地门槛与 T4 隔离回归（含商务第 7 页正例/合法篡改负例及无 `bbox` 页零调用验证）后**暂停**，汇报脱敏指标与新响应契约样例，待用户确认契约后再启动 3B | 更新本计划进度与结果记录 |
+| **阶段 3B** | 仅在 3A 验收通过且契约确认后启动。先做 `0.5` 单请求双问（面别 + 有效期）离线定位验证；过关后再实现短路前有界定位、双开关复用 `legacy_cards`、不一致按需单图补读及防同错反升级（严禁升级为 `cross_checked`）的 4 条合并分支，完成全分支离线单测与 T4 隔离全量对照 | 严禁实现方案 3（不主动触发 `0.4` 低阈值布局回查）；严禁将 `both` 双卡框判为单面 `match` | **离线定位实验完成后先暂停**，汇报定位精度、双卡误判率与耗时，待用户确认过关后再改动生产编排代码 | 更新本计划与 [12-08 计划](2026-12-08-credential-ocr-follow-up.md) 结论，完成后按约定归档 |
+
+## 实施阶段
+
+### 1. 收口现有修复并交付 T4 基线
+
+- [x] **同步契约文档并拆分为两笔独立提交**：
+  - 在 [docs/api.md](../../../docs/api.md#实体证件按需补读) 的 `page_credentials.validation` 字段说明中同步补充二代证 5/10/20 年或长期、2004–当年签发年份、闰日到期特例及弱告警 `valid_period_issue_age_mismatch`（不触发 `needs_review`）。
+  - **提交 A（运行时基线）**：仅提交 `src/pdf_parser/normalization/credentials.py`、`tests/test_credential_valid_period.py`、`tests/test_page_ocr.py`、`README.md` 与 `docs/api.md`。商务第 7 页双端日期参照解析复核在内存或离线单测中完成，不将临时比较脚本混入生产代码。
+  - **提交 B（Harness 文档与日志）**：统一提交剩余 7 个 `.harness/` 文档及索引文件（`remote-state.md`、12-08 归档与开发日志、12-08/12-09 计划及对应 `README.md`），避免部分提交导致本地链接断链。
+  - 每笔提交各自运行完整本地交付门槛（Harness、Ruff 格式与静态检查、全量 Pytest）。
+- [ ] **推送并按完整工作流更新 T4 现网**：
+  - 将本地 `3afb823`、`0d3b97f` 及提交 A/B 推送至远端分支并记录目标 SHA。
+  - 按[远端部署流程](../../workflows/remote-deploy-and-smoke.md)只读预检 T4 分支与干净工作区，执行 `git pull --ff-only` 与 `bash scripts/docker.sh config` / `up` / `ps`。本次无 `pyproject.toml`、`uv.lock` 或 `Dockerfile` 变化，**不重建网关镜像**；核对三容器健康、实际加载提交与模型版本（`PaddleOCR-VL-1.8-0.9B`、`PP-DocLayoutV4`）。
+- [ ] **完成 T4 部署验收并回写远端观测**：
+  - 执行常规 CLI 直连 PaddleX 烟测（`--no-enable-id-card-ocr`）并通过 `validate_result.py`；
+  - 执行[证件专项烟测](../../workflows/remote-validation.md#实体证件按需补读专项烟测)：商务第 6/7 页两页补读开关对照（核对第 6 页零额外调用、第 7 页 `0.4` 回查补齐双面且双端有效期无异常告警）、技术第 9 页补读开关两态（1800px 恢复至多一次且保留双面与毕业证证据）、完整 47 页技术样本与 87 页商务样本；
+  - 将新部署 SHA、服务健康与脱敏复测摘要回写[远端状态](../../operations/remote-state.md)。
+
+### 2. 小范围试验文本分段（先过下游门控，再决定是否试切）
+
+- [ ] **前置 Go/No-Go 门控（下游消费对照）**：使用 T4 基线产出的**技术第 9 页与第 5 页**（两页均为身份证 + 证书混排页）在内存核对现有 `page_credentials`、`page_ocr_contents` 与常规 `document_content`，向下游确认是否已满足消费需求。**若下游确认无需独立片段，本阶段直接退出**，记录结论并以整页 OCR 原文为正式交付，不再投入试切代码。
+- [ ] **定死分段契约后开展最小范围离线试切（仅门控通过时执行）**：
+  - **无损拼接与补读解耦**：按原文精确字符偏移切片，显式约定 **`"".join(item.text for item in page_ocr_contents) == raw_text`**（换行符归属对应切片，禁止生成空字符串 `""` 切片）；若后续接入运行时，须确保 [credential_fallback.py](../../../src/pdf_parser/credential_fallback.py) 直接消费分段前原文或改用 `"".join(...)`，避免现行 `"\n".join(...)` 在切片边界插入额外空行。
+  - **边界与回退规则**：仅在 `page_labels` 命中对应类型时允许切出该类型片段；仅处理标题和相邻字段能唯一确定且在原文中连续的整行片段；允许身份证正反面被证书隔开时分别输出为独立 `document_type="id_card"` 切片，普通页眉/正文切片省略 `document_type`；`electronic_credential` 页暂不切分；行内左右交错、归属不清或无法按 `"".join` 逐字拼回原文时，整体回退为单条整页原文。
+  - **离线对照集**：覆盖真实技术第 9 页、第 5 页，以及合成的边界清楚、正反面被证书隔开、左右交错、同类多份、页级误报纯正文提及和同页混排夹杂正文提及用例。
+- [ ] **接入准入判定**：只有下游确认需要独立片段，且第 5/9 页与合成用例人工核对归属准确、歧义样本按预期回退、拼接逐字一致，才另开实施提交接入 HTTP；否则记录不接入原因，继续以整页 OCR 原文交付。
+
+### 3. 分阶段推进字段级视觉复核（先方案 1，验证通过后再方案 2）
+
+贯穿 3A / 3B 的**统一实验前提与运行超参约束**：
+
+- **真值与指标解耦**：当前 `human_reference_available: false`。评测前先补齐 6 个真实身份证页 `valid_period` 的人工核对确认（若暂缺，须在报告中明确标注采用「跨引擎一致真值 + 合成篡改负例」而非「人工核对样本」）。**严格拆开两类指标**：
+  - **拦停能力（3A / 3B 均测）**：使用清晰正例 + **可绕过确定性规则的合法篡改负例**（如 `2020-01-01–2030-01-01` 篡改为 `2021-01-01–2031-01-01`），统计正确检出、误报、无法确认、额外调用与耗时；
+  - **补读辅助纠错能力（仅 3B 测）**：不得把「事后篡改 `page_ocr` 字符串 → 读清晰原裁图」的命中数当成真实自动纠正收益；在「冲突必入 `needs_review`、视觉一致不作自动放行依据」契约下，补读的价值是暴露冲突并将裁图候选写入 `conflicts` 辅助人工复核，真实纠错率须通过真实错读或图像级降质对照样本观测。
+- **公共运行超参**：
+  - 复核裁图不复用 `systemone_max_image_side=336`，采用原始导出裁图或专用复核长边上限（默认 `1024px` RGB JPEG）；
+  - 默认判定置信度阈值设为 `0.75`（参考 12-08 盲测），低于阈值归一为 `unclear`；
+  - 通过默认关闭开关 `enable_credential_verification`（环境变量 `PDF_PARSER_PAGE_OCR_CREDENTIAL_VERIFICATION_ENABLED=false`）控制，独立配置复核超时（建议 `10s`）、重试上限（`<=1`）与单文档复核页数上限（不与 `page_ocr_fallback_max_pages` 混用）；凡新增 `page_ocr_` 前缀 `Settings` 字段，须同步更新 CUDA/Ascend Compose、`.env*.template` 与 [test_container_config.py](../../../tests/test_container_config.py)；
+  - 上游传输与协议错误沿用 fail-fast（HTTP 502 / 504），开关关闭时省略新增字段且响应与原契约完全兼容。
+
+#### 3A. 方案 1：仅复核已有明确单面 `bbox` 的卡面（先行实施）
+
+- [ ] **最小闭环编排（零短路改动、零二次补读）**：
+  - 保持 [credential_fallback.py](../../../src/pdf_parser/credential_fallback.py) 现有两条短路路径、`merge_reads()` 与 `_recheck()` 原封不动。
+  - 在 `_supplement_page()` 中维护本次已读裁图的内存映射 `crops_by_bbox: dict[BBox, Crop]`，于结果收尾阶段仅对同时满足以下条件的条目发起至多 1 次 `d3-flash` 字段复核：
+    1. `credential_type == "mainland_id_card"` 且 `card_side == "back"`；
+    2. 已有明确单面 `bbox` 且 `bbox in crops_by_bbox`（如商务第 7 页等经过子图补读的卡面）；
+    3. `verification_status == "single_read_unverified"` 且 `fields.valid_period` 非空（缺失或格式异常仍走既有按需补读；已 `cross_checked` / `conflict` / `incomplete` 跳过）。
+  - 无明确单面 `bbox` 的 `page_ocr` 读齐页在方案 1 中直接跳过复核，不增加调用，也不因此置 `needs_review=true`。
+- [ ] **建设方案 1 与方案 2 共用的底座与契约**：
+  - 在 [systemone.py](../../../src/pdf_parser/clients/systemone.py) 新增 `verify_credential_fields(...)`（采用支持单请求多 `questions` 的扩展形态，首期仅发 `valid_period` 单问，返回 `match | mismatch | unclear` 与置信度）；
+  - 在 [credential_crops.py](../../../src/pdf_parser/normalization/credential_crops.py) 的 `Crop` 提供复核用高分辨率 JPEG 编码辅助（不走 `336px`）；
+  - 在 [models.py](../../../src/pdf_parser/models.py) 为 `PageCredential` 新增可选字段级核验证据（如 `field_verifications`，关闭复核时 `exclude_if` 省略），记录字段视觉判定与置信度；保持卡面级 `verification_status` 继续反映 OCR 读数来源；当视觉判定为 `mismatch` 或 `unclear` 时置 `needs_review=true`，视觉 `match` 保留为辅助证据且不改变自动放行条件；
+  - 同步更新 [validate_result.py](../../scripts/validate_result.py)（关闭复核保持原 `needs_review` 强等式；输出 `field_verifications` 时校验 `needs_review == (status in {"incomplete", "conflict"} or any 视觉 mismatch/unclear)`）、[docs/api.md](../../../docs/api.md#实体证件按需补读)、[invariants.md](../../architecture/invariants.md) 与双平台配置；
+  - 在脱敏日志补充复核指标：`verification_calls`、`verification_match`、`verification_mismatch`、`verification_unclear`、`verification_ms`、`verification_retries`。
+- [ ] **3A 验证与进入 3B 的门控**：
+  - 补齐离线单测（开关关闭/开启、`match`/`mismatch`/`unclear`、低置信转 `unclear`、无 `bbox` 跳过、`cross_checked` 跳过、配置同步及 502/504 失败传播）；
+  - 在 T4 隔离网关复测：关闭开关响应与基线一致；开启开关在商务第 7 页（正确正例 + 合法篡改负例）上正例放行、篡改负例进入 `needs_review=true`；商务第 6 页与技术第 5/9/13/16 页调用数为零且零误报；47/87 页回归通过严格契约并记录耗时与预算余量；
+  - **3A 验收通过且下游确认 `field_verifications` 与 `needs_review` 新契约后，方可进入阶段 3B。**
+
+#### 3B. 方案 2：扩展至 `0.5` 裁图合问定位与不一致按需单图补读（3A 通过后实施）
+
+- [ ] **前置离线验证（先不改生产短路，先脚本测定位准确率）**：在商务第 6 页（`0.5` 导出正反面 2 框）、技术第 5/9/13/16 页（`0.5` 缺框/杂框/双卡合框）及合成多裁图上，离线验证 `d3-flash` 单请求双问协议（`card_face: front | back | both | other` + `valid_period_match: match | mismatch | unclear`）的定位精度、假阳性率与耗时；确认无双卡误判（严禁 `both` 判为单面 `match`）后再接入编排代码。
+- [ ] **实现 `0.5` 裁图唯一定位与短路衔接**：
+  - 仅在 `enable_credential_verification=true` 时，对 `page_ocr` 读齐（无 `bbox`、`single_read_unverified`、有合法 `valid_period`）且 `initial_crops` 非空的页面，在短路返回前执行有界 `0.5` 裁图合问定位（配置单页最多检查裁图数上限，避免杂图页请求膨胀）；
+  - 集合级归属仲裁：
+    - 恰好 1 张裁图高置信命中 `card_face == "back"` 且无 `both` 裁图 → 唯一定位，消费其 `valid_period_match`；
+    - 0 张命中 `back`（如技术第 9/16 页 `0.5` 未导出背面）→ 记录字段核验状态 `unlocated`，**默认不因此将正常页强制标为 `needs_review`**（避免混排页大面积误报，是否升级复核以业务确认为准）；
+    - ≥2 张命中 `back` 或存在 `both` 裁图（如技术第 13 页宽框）或已知 `multiple_visible=True` → 记录归属歧义 `ambiguous` 并转入 `needs_review`；
+  - 兼容双开关叠加（`enable_id_card_ocr=true`）：若唯一命中裁图已在 `candidates.legacy_cards` 中完成 OCR，直接复用该读数进入合并，不重复调用 vLLM。
+- [ ] **实现视觉不一致按需单图补读与防反升级合并状态机**：
+  - 当唯一定位裁图的 `valid_period_match == "mismatch"`、当前 `valid_period` 仅来自 `page_ocr` 且尚无同框 `legacy_cards` 读数时，仅对该单张目标裁图调用一次 `self.ocr.recognize_credential_crop(...)`（不重跑人像面及其他杂图），受既有子图超时与总预算约束；
+  - 按 4 条完备分支合并，避免现有 [credentials.py](../../../src/pdf_parser/normalization/credentials.py) 规则吞掉告警：
+    1. 补读出**不同的合法 `valid_period`** → 进入 `conflicts`、`fields.valid_period=None`、`verification_status="conflict"`、`needs_review=true`；
+    2. 补读出**与 `page_ocr` 相同的合法 `valid_period`** → **禁止被原有双源一致规则升级为 `cross_checked` 放行**，保留视觉 `mismatch` 证据并强制 `needs_review=true`；
+    3. 补读返回**空白、格式非法或未解析出唯一 `back` 读数** → 隔离异常读数（不凭空新增幽灵 `ambiguous` 区域），保留原 `page_ocr` 候选与视觉 `mismatch` 证据并强制 `needs_review=true`；
+    4. 视觉判定为 `unclear` → 不触发补读，保留原候选与 `unclear` 证据并置 `needs_review=true`；视觉 `match` → 不触发补读，保留原值与辅助证据。
+- [ ] **3B 完整对照与上线评估**：补齐 3B 全分支离线单测（0 裁图、1 国徽面、正反面 2 裁图、杂图上限、双卡 `both` 歧义、补读不同值冲突、补读同错防升级、补读空白/非法、双开关复用 `legacy_cards` 及 502/504 传播），并在 T4 隔离网关对商务第 6/7 页、技术第 5/9/13/16 页及 47/87 页样本跑全量回归，依据检出率、误报率、未定位比例、额外调用与整份耗时决定是否合入生产。
+- **明确暂缓项**：方案 3（`0.5` 找不到裁图时主动触发 `0.4` 串行布局回查）不在本计划范围内，继续维持「仅漏读才触发 `0.4`」的既有策略。
+
+## 验证与验收
+
+| 验收项 | 通过条件 |
+| --- | --- |
+| 阶段 1：基线交付 | 两笔提交各自通过 Harness、Ruff 与全量 Pytest；`docs/api.md` 与 `README.md` 同步；T4 常规 CLI 烟测、商务第 6/7 页开关对照、第 9 页两态（至多恢复一次且保留身份证与毕业证证据）、47/87 页全量回归均 HTTP 200 且通过 `validate_result.py`，`remote-state.md` 已回写。 |
+| 阶段 2：文本分段 | 先完成下游对第 9 页与第 5 页的消费确认门控；若进入试切，明确边界的片段类型与标注一致，交错/归属不清/电子证照页返回单条原文，所有切片按 `"".join` 拼回与 OCR 原文逐字一致且不破坏补读输入。 |
+| 阶段 3A：方案 1 | 仅对已有明确单面 `bbox` 的单读 `valid_period` 发起至多 1 次复核；商务第 7 页正例通过、合法篡改负例进 `needs_review=true`；无 `bbox` 的 `page_ocr` 读齐页（商务第 6、技术第 5/9/13/16）零额外调用、零误报；关闭开关与原响应完全兼容，双平台容器配置测试通过。 |
+| 阶段 3B：方案 2 | 离线合问定位无双卡误判；`0.5` 裁图唯一定位在商务第 6 页生效、技术第 9/16 页稳定落入 `unlocated` 不误报、第 13 页双卡框正确判歧义；`mismatch` 仅对单张目标裁图至多补读 1 次，补读同错/空白/非法均强制保留告警并 `needs_review=true`（绝不反升级为 `cross_checked`）。 |
+| 兼容、预算与失败 | 复核关闭时响应与调用数零变化；无关页及已 `cross_checked` 页零额外调用；单文档复核页数与单页裁图定位数有界可观测；47/87 页严格校验页序、正文、引用、预算余量及既有 502/504 语义。 |
+
+本地执行 `uv run python .harness/scripts/harness_lint.py`、`uv run ruff format --check .`、`uv run ruff check .` 与 `uv run pytest --basetemp .pytest-tmp`。运行时代码变更通过后按[远端部署流程](../../workflows/remote-deploy-and-smoke.md)及[证件专项烟测](../../workflows/remote-validation.md#实体证件按需补读专项烟测)验证。真实图像、文本和字段值仅在内存处理，`output/smoke/` 只保留脱敏计数、匹配结论、版本和耗时。
+
+## 进度记录
+
+- 2026-12-09 核对工作区、现有两份 OCR 计划和开发日志，登记实施顺序、回退条件与验收要求。
+- 2026-12-09 计划登记后通过 Harness、Ruff 格式与静态检查。全量 Pytest 为 208 项通过。
+- 2026-12-09 复审并完善实施计划：拆分阶段 1 两笔提交并补齐 `docs/api.md` 与 T4 部署回归项；为阶段 2 增加下游 Go/No-Go 门控、第 5/9 双真实页对照与 `"".join` 拼接契约；将阶段 3 明确拆分为「先方案 1（已有单面 `bbox` 后置复核），验证通过后再推进方案 2（`0.5` 合问定位 + 不一致单图补读）」，补全同错防反升级状态机、超参与契约清单，并同步 12-08 计划提案。
+- 2026-12-09 在计划中补充「会话执行指引」，将分阶段单会话边界、严禁越界项、中途确认暂停点与收尾回写要求固化入文档。
+- 2026-12-09 阶段 1 运行时基线提交 `6284b48`，同步 README 和 API 契约。运行时基线文件集单独通过 Harness、Ruff 格式与静态检查、全量 Pytest（208 项）。本笔 Harness 文档提交同样通过四项门槛。两笔提交等待发布确认。
+- 2026-12-09 在内存中复现商务第 7 页旧参照只提取到一端日期，完整解析得到两端且通过有效期规则，无告警。本次本地复核未取得第二个引擎的独立一致读数，现网裁图读数将在发布验收时另行比对。
+
+## 意外发现
+
+- 现有 6 个真实身份证页的 `0.5` 布局裁图差异明显：纯身份证扫描页（商务第 6/7 页）在 `0.5` 或既有漏读补读下均能拿到单面框，而混排/并排页（技术第 5/9/13/16 页）在 `0.5` 下存在缺背面框或双卡合框；因此不能对无裁图页面默认打 `needs_review`，也不宜直接跳过方案 1 一步到位改造短路逻辑。
+- 现有 [credentials.py](../../../src/pdf_parser/normalization/credentials.py) 在双来源读数一致时自动升级为 `cross_checked`，且 [validate_result.py](../../scripts/validate_result.py) 强校验 `needs_review == (status in {"incomplete", "conflict"})`；阶段 3 必须显式处理「视觉 `mismatch` 但补读同错/空白」分支并同步更新契约校验器。
+- 现有 6 个真实页在 1.8 下 `valid_period` 真实错读数为 0，且 `human_reference_available: false`；现场实施优先区分 OCR 漏读、分段错归属和验收参照错误。
+
+## 决策记录
+
+- **阶段 1 分离提交与部署基线**：运行时代码/测试/`README.md`/`docs/api.md` 与 12-08 遗留 `.harness/` 文档分两笔独立提交，推送后按统一 Compose 更新 T4（不重建镜像）并补全常规 CLI 与第 6/7 页烟测。
+- **阶段 2 门控优先与无损拼接**：先以下游对第 9 页和第 5 页现有输出的消费确认为 Go/No-Go 门控；若推进试切，定死 `"".join` 无损拼接并与补读链路解耦，歧义或收益不足时交付整页原文。
+- **阶段 3 按「方案 1 → 方案 2」渐进推进，暂缓方案 3**：
+  - 阶段 3A（方案 1）先仅复核已有明确单面 `bbox` 的单读 `valid_period`，零短路改动、零二次补读，优先打通共用接口、高分辨率裁图转码、字段级证据模型与 `validate_result.py` 新契约；
+  - 阶段 3B（方案 2）在 3A 验收且契约获下游确认后启动，先离线验证 `0.5` 单请求合问面别+有效期准确率，再接入生产短路前定位与不一致单图补读，严防同错反升级为 `cross_checked`；
+  - 保持「视觉一致仅作辅助证据、不作自动放行依据；冲突与视觉告警均进 `needs_review`」的产品底线。
+- **计划治理分工**：本文件仅作阶段实施执行单，完成后归档并回写稳定结论至 `2026-12-08-credential-ocr-follow-up.md` 和 `2026-12-07-page-level-document-ocr.md`。
+
+## 恢复与回滚
+
+既有修复与各阶段实验分开验证和提交。T4 预检或验证失败时按远端部署工作流停止更新，记录具体状态与待复测项。分段试验可随时停用或恢复单条整页原文。字段复核通过默认关闭开关隔离：关闭开关即完全回到现有规则和按需补读；阶段 3B 如遇定位误报或延迟退化，可独立回退至阶段 3A（仅复核已有单面 `bbox`）而不影响共用复核底座。
+
+## 结果总结
+
+待实施。后续按阶段分别记录：① 阶段 1 基线提交与 T4 交付验收状态；② 阶段 2 下游门控及分段接入或回退结论；③ 阶段 3A（方案 1）验收与契约确认结果；④ 阶段 3B（方案 2）离线定位验证与生产对照结论。

@@ -2,6 +2,40 @@
 
 本文件记录会过期的远端运行观测，不是客户端配置或永久产品规格。每次依赖这些信息前必须重新运行健康检查并核对实际响应。
 
+## 2026-12-08 T4 CUDA PaddleOCR-VL 1.8 部署
+
+T4 的 `/home/mineru_dev/projects/ContractLens` 从 `fdfc0c1` 快进到 `e9a9a7f`，通过根目录
+`bash scripts/docker.sh config`、`up`、`ps` 更新统一 CUDA Compose。宿主机此前重启后，
+NVIDIA 驱动为 580.196.07，官方镜像内 GPU 检查通过。PaddleOCR 和 PaddleX 均为 3.8.0，
+vLLM 为 0.19.0，网关镜像为 `pdf-parser:vl18-e9a9a7f`。PaddleX 使用 GPU 0，vLLM 使用
+GPU 1–4，四个数据并行副本。
+
+`PaddleOCR-VL-1.8` 从 `/nas_data/models/PaddleOCR-VL-1.8` 复制到已有 PaddleX 模型缓存，
+其中 `model.safetensors` 与 NAS 源文件逐字节相符。`PP-DocLayoutV4` 从官方模型链接预置到
+同一缓存，PaddleX 启动日志确认使用缓存。旧镜像、旧 `.env` 备份和 1.6 缓存保留。
+
+三个容器均健康。`8888/openapi.json` 与 `8880/health` 均返回 HTTP 200，`8118/v1/models`
+声明 `PaddleOCR-VL-1.8-0.9B`，权重根目录为
+`/home/paddleocr/.paddlex/official_models/PaddleOCR-VL-1.8`。
+对同一份生成的单页扫描 PDF，CLI 直连 PaddleX 与网关 `/api/v1/documents/parse-split`
+均返回一页，并通过 `validate_result.py`。本次常规网关烟测关闭证件和页级 OCR 开关。
+
+在 T4 的 `8888` 网关对商务样本原 PDF 第 6、7 页运行两次 `/api/v1/documents/parse-split`，
+均仅开启 `enable_page_ocr`。两次分别耗时 2.84、2.62 秒，均返回 HTTP 200 并通过结果契约
+校验，两页均命中 `id_card`。第 6 页八个核验字段均与独立参照一致，包含 1.6 读错的有效期限。
+第 7 页整页 OCR 仍漏读八个证件字段。用同一 1.8 模型仅遮挡页眉后，号码逐位吻合，住址与
+有效期限有差异。按原像素裁出正反面后，号码和住址吻合，有效期限仍有差异。此次为两页复测。
+脱敏证据位于 `output/smoke/t4-paddleocr-vl18-business-id-pages-2026-12-08.json` 和
+`output/smoke/t4-paddleocr-vl18-business-p7-diagnosis-2026-12-08.json`。
+
+对商务样本第 6、7、61、77、81、87 页，直接请求 T4 `8880/layout-parsing` 并比对 PP-DocLayoutV4
+检测框与实际导出的 `image` 子图。网关使用的阈值 `0.5` 保留第 6 页正反面和第 7 页人像面三个
+完整卡面。第 7 页国徽面分数为 `0.4213`，单页请求用 `0.4` 保留正反面，用 `0.3` 则多出一个
+分数为 `0.3071` 的人像局部框。用 `0.4` 导出的两张子图回读，第 7 页号码逐位吻合、签发机关
+一致，有效期限仍有差异。其余四页在 `0.5` 和 `0.3` 下均无完整证书或执照子图。
+脱敏检测框和子图对照位于 `output/smoke/t4-pp-doclayout-v4-business-2026-12-08.json` 和
+`output/smoke/t4-pp-doclayout-v4-business-crops-redacted-2026-12-08.png`。
+
 ## 2026-12-08 T4 CUDA 证件补读部署
 
 沿用 PaddleOCR-VL-1.8-0.9B 和 PP-DocLayoutV4，将网关快进到 `f0818d5` 后完成
@@ -13,6 +47,9 @@
 87 页基线在 `e9a9a7f` 上用时 80.93 秒，`f0818d5` 开启补读用时 86.52 秒，两个请求
 均 HTTP 200 且通过输出契约。补读只触发一页。布局、分类和 OCR 分阶段耗时见
 [补读验收报告](../reports/investigations/2026-12-08-credential-ocr-fallback-validation.md)。
+
+后续复核确认，上述第 7 页的有效期限差异来自旧参照解析漏掉一端日期。用完整的起止日期比对后，
+独立 OCR 参照与生产裁图 OCR 读数吻合。该复核属于隔离验证。 [证件 OCR 开发与验收记录](../reports/investigations/2026-12-08-credential-ocr-development-log.md#2026-12-08-身份证有效期校验与字段复核盲测)
 
 ## 2026-12-07 T4 CUDA 页级 OCR 隔离验证
 
