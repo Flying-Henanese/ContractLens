@@ -206,25 +206,14 @@ class CredentialFallback:
         page_sides = _mainland_sides(page_results)
         complete = bool(page_results) and all(not result.needs_review for result in page_results)
         enough_crops = len(initial_crops) <= len(page_results)
-        verification_backs = (
-            [
-                result
-                for result in page_results
-                if result.credential_type == "mainland_id_card"
-                and result.card_side == "back"
-                and result.bbox is None
-                and result.source == "page_ocr"
-                and result.verification_status == "single_read_unverified"
-                and result.fields.valid_period
-            ]
-            if (
-                complete
-                and initial_crops
-                and self._can_verify()
-                and self.settings.page_ocr_verification_max_crops_per_page
-            )
-            else []
-        )
+        verification_backs = []
+        if (
+            complete
+            and initial_crops
+            and self._can_verify()
+            and self.settings.page_ocr_verification_max_crops_per_page
+        ):
+            verification_backs = _unlocated_page_backs(page_results)
         if complete and enough_crops and page_sides == {"front", "back"}:
             if verification_backs:
                 await self._verify_page_backs(
@@ -233,23 +222,20 @@ class CredentialFallback:
             return page_results
 
         visibility = await self._check_visibility(path, page.page_num, is_image=is_image)
-        if complete and not visibility.uncovered(page_sides):
-            if verification_backs and (
-                enough_crops
-                or visibility.multiple
-                or page_sides == {"front", "back"}
-                or (visibility.front is not None and visibility.back is not None)
-            ):
+        if (
+            complete
+            and enough_crops
+            and not visibility.uncovered(page_sides)
+            and not visibility.multiple
+        ):
+            if verification_backs:
                 await self._verify_page_backs(
                     page.page_num,
                     verification_backs,
                     initial_crops,
                     candidates.legacy_cards,
-                    multiple_visible=visibility.multiple,
                 )
-                return page_results
-            if enough_crops and not visibility.multiple:
-                return page_results
+            return page_results
 
         self.metrics.fallback_pages += 1
         crop_reads = await self._read_crops(page.page_num, initial_crops, candidates.legacy_cards)
@@ -305,8 +291,17 @@ class CredentialFallback:
                 )
             ]
 
+        verification_pages = self.metrics.verification_pages
         if crops_by_bbox:
             await self._verify_located_fields(page.page_num, results, crops_by_bbox)
+        if verification_backs and visibility.multiple:
+            # Keep recovering independently readable cards on multi-card pages.
+            # Only the remaining page-only candidates lack a unique association.
+            unresolved = _unlocated_page_backs(results)
+            if unresolved:
+                if self.metrics.verification_pages == verification_pages:
+                    self.metrics.verification_pages += 1
+                self._record_ambiguous(unresolved)
 
         # Geometry orders the located entries. Preserve the OCR sequence for
         # entries without any region evidence.
@@ -335,14 +330,10 @@ class CredentialFallback:
         results: list[PageCredential],
         crops: list[Crop],
         legacy_cards: list[RecognizedIdCard] | None,
-        *,
-        multiple_visible: bool = False,
     ) -> None:
         self.metrics.verification_pages += 1
-        if multiple_visible or len(results) != 1:
-            self.metrics.verification_ambiguous += 1
-            for result in results:
-                self._record_verification(result, CredentialFieldVerification(decision="ambiguous"))
+        if len(results) != 1:
+            self._record_ambiguous(results)
             return
 
         [result] = results
@@ -368,8 +359,7 @@ class CredentialFallback:
             finally:
                 self.metrics.verification_ms += (time.perf_counter() - started) * 1000
             if vote.card_face == "both" or (vote.card_face == "back" and target is not None):
-                self.metrics.verification_ambiguous += 1
-                self._record_verification(result, CredentialFieldVerification(decision="ambiguous"))
+                self._record_ambiguous(results)
                 return
             if vote.card_face == "back":
                 target = crop, vote.valid_period
@@ -476,6 +466,11 @@ class CredentialFallback:
             self.metrics.verification_mismatch += 1
         elif decision == "unclear":
             self.metrics.verification_unclear += 1
+
+    def _record_ambiguous(self, results: list[PageCredential]) -> None:
+        self.metrics.verification_ambiguous += 1
+        for result in results:
+            self._record_verification(result, CredentialFieldVerification(decision="ambiguous"))
 
     async def _check_visibility(
         self, path: Path, page_num: int, *, is_image: bool
@@ -598,6 +593,18 @@ def _mainland_sides(results: list[PageCredential]) -> set[CredentialSide]:
         for result in results
         if result.credential_type == "mainland_id_card" and result.card_side != "unknown"
     }
+
+
+def _unlocated_page_backs(results: list[PageCredential]) -> list[PageCredential]:
+    return [
+        result
+        for result in results
+        if result.credential_type == "mainland_id_card"
+        and result.card_side == "back"
+        and result.bbox is None
+        and result.source == "page_ocr"
+        and result.fields.valid_period
+    ]
 
 
 def _within_page(page: PageResult, crops: list[Crop]) -> list[Crop]:

@@ -76,18 +76,25 @@ def _validate_credentials(page: dict[str, Any], width: int, height: int, path: s
             if decision in {"unlocated", "ambiguous"}:
                 _expect(
                     "bbox" not in credential
-                    and status == "single_read_unverified"
+                    and (
+                        status == "single_read_unverified"
+                        or (decision == "ambiguous" and status == "incomplete")
+                    )
                     and credential["source"] == "page_ocr"
                     and bool(fields.get("valid_period")),
                     f"{item_path}.field_verifications requires an unlocated page OCR candidate",
                 )
             elif status == "conflict":
+                period_conflicts = conflicts.get("valid_period", [])
+                located = credential.get("bbox")
                 _expect(
                     decision == "mismatch"
-                    and "bbox" in credential
+                    and located is not None
+                    and credential["source"] == "mixed"
                     and conflicts.keys() == {"valid_period"}
-                    and {item["source"] for item in conflicts["valid_period"]}
-                    == {"page_ocr", "crop_ocr"},
+                    and len(period_conflicts) == 2
+                    and {(item["source"], tuple(item.get("bbox", []))) for item in period_conflicts}
+                    == {("page_ocr", ()), ("crop_ocr", tuple(located))},
                     f"{item_path}.field_verifications requires a located validity-period conflict",
                 )
             else:

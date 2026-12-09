@@ -617,7 +617,7 @@ def test_complete_page_verifies_the_unique_back_crop_in_one_request():
         ([("both", 0.50)], 4, False, "ambiguous", 1),
         ([("back", 0.99), ("back", 0.99)], 4, False, "ambiguous", 2),
         ([("back", 0.99), ("both", 0.50)], 4, False, "ambiguous", 2),
-        ([("back", 0.99), ("other", 0.99), ("front", 0.99)], 2, False, "unlocated", 0),
+        ([("back", 0.99), ("other", 0.99)], 1, False, "unlocated", 0),
         ([("back", 0.99)], 4, True, "ambiguous", 0),
         ([("back", 0.99)], 0, False, None, 0),
     ],
@@ -640,6 +640,10 @@ def test_complete_page_needs_unique_back_attribution(
             face, confidence = next(votes)
             verified.append(face)
             return _crop_verification(face, "match", face_confidence=confidence)
+        if "doc_type" in questions:
+            return httpx.Response(
+                200, json={"answers": {"doc_type": {"choice": "other", "confidence": 0.99}}}
+            )
         response = _classifier_response("yes", "no")
         if "multiple" not in questions or not multiple:
             return response
@@ -663,6 +667,58 @@ def test_complete_page_needs_unique_back_attribution(
     )
     assert len(verified) == calls
     assert layout.call_count == ocr.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize("known_multiple", [False, True])
+def test_visual_verification_preserves_additional_cards_recovered_by_crop_ocr(known_multiple):
+    crops = [
+        ((10, 10, 180, 90), "red"),
+        ((10, 100, 180, 180), "blue"),
+        ((10, 190, 180, 270), "yellow"),
+    ]
+    layout = respx.post(_LAYOUT).mock(return_value=_layout_with_crops(crops))
+    second_back = _SYNTHETIC_BACK.replace("2020", "2021").replace("测试公安局", "其他公安分局")
+
+    def classify(request):
+        questions = json.loads(request.content)["questions"]
+        if "valid_period" in questions:
+            return httpx.Response(
+                200, json={"answers": {"valid_period": {"choice": "match", "confidence": 0.99}}}
+            )
+        if "multiple" in questions and known_multiple:
+            body = _classifier_response("yes", "no").json()
+            body["answers"]["multiple"] = {"choice": "yes", "confidence": 0.99}
+            return httpx.Response(200, json=body)
+        assert "card_face" not in questions
+        return _classify_credential(request)
+
+    def recognize(request):
+        payload = json.loads(request.content)
+        if payload["max_completion_tokens"] == 4096:
+            return _ocr_response(_SYNTHETIC_PAIR)
+        data_url = payload["messages"][0]["content"][0]["image_url"]["url"]
+        with Image.open(BytesIO(base64.b64decode(data_url.split(",", 1)[1]))) as crop:
+            red, green, blue = crop.convert("RGB").getpixel((0, 0))
+        text = second_back if green > 200 else _SYNTHETIC_BACK if blue > red else _SYNTHETIC_FRONT
+        return _ocr_response(text)
+
+    respx.post(_CLASSIFIER).mock(side_effect=classify)
+    ocr = respx.post(_OCR).mock(side_effect=recognize)
+    response = _post("parse-split", _pdf(1), enable_credential_verification=True)
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    backs = [card for card in page["page_credentials"] if card["card_side"] == "back"]
+    assert {card["fields"]["valid_period"] for card in backs} == {
+        "2020-01-01-长期",
+        "2021-01-01-长期",
+    }
+    assert any(
+        card["source"] == "crop_ocr" and card["bbox"] == list(crops[-1][0]) for card in backs
+    )
+    assert ocr.call_count == 4
+    assert layout.call_count == 1
 
 
 @respx.mock
