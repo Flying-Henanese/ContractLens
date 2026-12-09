@@ -240,10 +240,16 @@ class CredentialFallback:
         self.metrics.fallback_pages += 1
         crop_reads = await self._read_crops(page.page_num, initial_crops, candidates.legacy_cards)
         can_verify = self._can_verify()
+        keep_unlocated_backs = bool(verification_backs) and visibility.multiple
         crops_by_bbox = {crop.bbox: crop for crop in initial_crops} if can_verify else {}
         results = [
             region.result()
-            for region in merge_reads(page_reads, crop_reads, multiple_visible=visibility.multiple)
+            for region in merge_reads(
+                page_reads,
+                crop_reads,
+                multiple_visible=visibility.multiple,
+                keep_unlocated_backs=keep_unlocated_backs,
+            )
         ]
         reported_sides = _mainland_sides(results)
         required_fields_unread = not results or any(
@@ -287,14 +293,17 @@ class CredentialFallback:
             results = [
                 region.result()
                 for region in merge_reads(
-                    page_reads, crop_reads, multiple_visible=visibility.multiple
+                    page_reads,
+                    crop_reads,
+                    multiple_visible=visibility.multiple,
+                    keep_unlocated_backs=keep_unlocated_backs,
                 )
             ]
 
         verification_pages = self.metrics.verification_pages
         if crops_by_bbox:
             await self._verify_located_fields(page.page_num, results, crops_by_bbox)
-        if verification_backs and visibility.multiple:
+        if keep_unlocated_backs:
             # Keep recovering independently readable cards on multi-card pages.
             # Only the remaining page-only candidates lack a unique association.
             unresolved = _unlocated_page_backs(results)

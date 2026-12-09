@@ -717,6 +717,13 @@ def test_visual_verification_preserves_additional_cards_recovered_by_crop_ocr(kn
     assert any(
         card["source"] == "crop_ocr" and card["bbox"] == list(crops[-1][0]) for card in backs
     )
+    if known_multiple:
+        [unlocated] = [card for card in backs if card["source"] == "page_ocr"]
+        assert unlocated["field_verifications"]["valid_period"] == {"decision": "ambiguous"}
+        assert unlocated["needs_review"] is True
+        assert not any(card["verification_status"] == "cross_checked" for card in backs)
+    else:
+        assert any(card["verification_status"] == "cross_checked" for card in backs)
     assert ocr.call_count == 4
     assert layout.call_count == 1
 
