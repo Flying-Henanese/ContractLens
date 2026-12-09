@@ -2,6 +2,7 @@
 
 | 计划 | 目标 | 状态 | 最后更新 |
 | --- | --- | --- | --- |
+| [`2026-12-09-credential-segments-http.md`](2026-12-09-credential-segments-http.md) | 以请求开关试接入证件文本分段并验证兼容性 | active | 2026-12-09 |
 | [`2026-12-09-credential-ocr-implementation.md`](2026-12-09-credential-ocr-implementation.md) | 收口现有修复并交付 T4；门控试验混排文本分段；按方案 1→方案 2 渐进推进字段视觉复核 | active | 2026-12-09 |
 | [`2026-12-08-credential-ocr-follow-up.md`](2026-12-08-credential-ocr-follow-up.md) | 解决第 9 页整页 OCR 截断并补 47 页回归，治理字段静默错读并按样本扩展证件 | active | 2026-12-09 |
 | [`2026-12-07-page-level-document-ocr.md`](2026-12-07-page-level-document-ocr.md) | 证件文本分段与兼容输出 | active | 2026-12-08 |

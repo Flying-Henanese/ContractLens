@@ -123,6 +123,33 @@ def test_result_validator_accepts_page_ocr_when_layout_text_is_empty():
         validator.validate(payload)
 
 
+@pytest.mark.parametrize(
+    ("labels", "accepted"),
+    [
+        (["certificate"], True),
+        (["id_card"], False),
+        (["certificate", "electronic_credential"], False),
+    ],
+)
+def test_result_validator_checks_credential_segment_label(labels, accepted):
+    validator = _load_validator()
+    payload = _valid_payload()
+    page = payload["data"]["doc_recognize_result"][0]
+    page.update(
+        page_labels=labels,
+        page_ocr_contents=[
+            {"type": "text", "source": "ocr", "text": "附页\n"},
+            {"type": "text", "source": "ocr", "text": "合成证书", "document_type": "certificate"},
+        ],
+    )
+
+    if accepted:
+        validator.validate(payload)
+    else:
+        with pytest.raises(validator.ContractValidationError, match="document_type"):
+            validator.validate(payload)
+
+
 @pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])
 def test_result_validator_rejects_incorrect_offshore_reference_token(token):
     validator = _load_validator()

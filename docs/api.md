@@ -87,7 +87,7 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_id_c
 | 字段 | 值 |
 | --- | --- |
 | `page_labels` | `id_card`（实体身份证件）、`electronic_credential`（电子身份证明）、`certificate`（证书或执照）组成的字符串列表 |
-| `page_ocr_contents` | 命中页有一项 `{"type":"text","source":"ocr","text":"…"}`。OCR 文本保留换行及模型可能输出的表格标记 |
+| `page_ocr_contents` | 命中页默认有一项 `{"type":"text","source":"ocr","text":"…"}`。OCR 文本保留换行及模型可能输出的表格标记 |
 
 同页多个标签共用一次逻辑 OCR 调用。未命中页的两个列表均为空。命中页首次 OCR 返回合法空白
 文本时，保留标签并返回空 OCR 列表，同时记录脱敏告警。关闭时省略两个新字段。
@@ -101,6 +101,24 @@ OCR 时间内最多补跑一次。初次图像长边须大于 1800，且重新�
 配置。页级配置缺失、上游协议错误和调用失败返回 HTTP 502。输入或渲染失败返回 HTTP 400。
 文档耗尽 1200 秒处理预算时返回 HTTP 504。
 
+### 页级证件文本分段
+
+三个文档入口均可用查询参数 `enable_credential_segmentation=true` 试用。该参数默认
+`false`。页级 OCR 关闭时显式请求分段会返回 HTTP 400。
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page_ocr=true&enable_credential_segmentation=true" `
+  -F "file=@input.pdf;type=application/pdf"
+```
+
+- 分段成功时，`page_ocr_contents` 按原文顺序返回整行片段。身份证卡面和证书分别标记
+  `document_type: "id_card"` 和 `document_type: "certificate"`，对应类型必须出现在
+  `page_labels`。普通文字省略 `document_type`。
+- 使用 `"".join(item["text"] for item in page["page_ocr_contents"])` 可逐字恢复分段前
+  的 OCR 原文及换行。开启分段的调用方应读取整个数组。
+- 边界不清、行内交错和电子证照页保留单条整页文本；未命中页和合法空白 OCR 返回空数组。
+- 分段在实体证件按需补读完成后执行，复用该次整页 OCR 结果。
+
 ### 实体证件按需补读
 
 启用页级 OCR 后，三个文档 HTTP 入口默认启用 `enable_credential_fallback`。显式查询值优先于
@@ -109,9 +127,8 @@ OCR 时间内最多补跑一次。初次图像长边须大于 1800，且重新�
 `page_credentials`。CLI 沿用现有解析和子图增强入口。
 
 `page_credentials` 与 `document_details` 和 `page_ocr_contents` 平级。实体身份证件命中页按
-单面或区域返回条目，证书、电子身份证明等只返回各自的整页 OCR 结果。没有 `id_card` 标签的页面
+单面或区域返回条目，证书、电子身份证明等在 `page_ocr_contents` 交付。没有 `id_card` 标签的页面
 返回 `[]`。有 `id_card` 标签但没有可确定的证件或字段时，返回一个需要复核的未知证件条目。
-`page_ocr_contents` 保留 OCR 原文，其可选 `document_type` 保留为文本归类占位。
 
 | 字段 | 含义 |
 | --- | --- |

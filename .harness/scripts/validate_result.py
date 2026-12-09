@@ -128,6 +128,16 @@ def _validate_page(page: Any, page_index: int) -> int:
                 and any(item["text"].strip() for item in page_ocr_contents),
                 f"{path}.page_ocr_contents must contain text",
             )
+            for index, item in enumerate(page_ocr_contents):
+                document_type = item.get("document_type")
+                _expect(
+                    document_type is None
+                    or (
+                        document_type in page_labels and "electronic_credential" not in page_labels
+                    ),
+                    f"{path}.page_ocr_contents[{index}].document_type must match page_labels "
+                    "without electronic_credential",
+                )
     _expect(
         isinstance(content, str) and bool(content.strip() or page_ocr_contents),
         f"{path}.document_content or page_ocr_contents must be non-empty",

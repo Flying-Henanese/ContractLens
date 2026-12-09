@@ -609,6 +609,96 @@ def test_credential_fallback_requires_page_ocr(route):
 
 
 @respx.mock
+@pytest.mark.parametrize("route", ["parse", "parse-whole", "parse-split"])
+def test_credential_segmentation_is_opt_in_and_preserves_fallback(route):
+    header = "人员资格附件\n\n"
+    front = _SYNTHETIC_FRONT + "\n\n"
+    certificate = "毕业证书\n修完规定课程，准予毕业。\n证书编号：A-01\n\n"
+    back = _SYNTHETIC_BACK
+    raw = header + front + certificate + back
+    layout = respx.post(_LAYOUT).mock(return_value=_layout_response())
+    classifier = respx.post(_CLASSIFIER).mock(return_value=_classifier_response("yes", "yes"))
+    ocr = respx.post(_OCR).mock(return_value=_ocr_response(raw))
+    pdf = _pdf(1)
+
+    original = _post(route, pdf)
+    segmented = _post(route, pdf, enable_credential_segmentation=True)
+
+    assert original.status_code == segmented.status_code == 200
+    [original_page] = original.json()["data"]["doc_recognize_result"]
+    [segmented_page] = segmented.json()["data"]["doc_recognize_result"]
+    assert original_page["page_ocr_contents"] == [{"type": "text", "source": "ocr", "text": raw}]
+    items = segmented_page["page_ocr_contents"]
+    assert [(item.get("document_type"), item["text"]) for item in items] == [
+        (None, header),
+        ("id_card", front),
+        ("certificate", certificate),
+        ("id_card", back),
+    ]
+    assert "".join(item["text"] for item in items) == raw
+    assert [card["card_side"] for card in original_page["page_credentials"]] == ["front", "back"]
+    for field in ("page_credentials", "document_content", "document_details", "content_references"):
+        assert segmented_page[field] == original_page[field]
+    assert layout.call_count == classifier.call_count == ocr.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize("route", ["parse", "parse-whole", "parse-split"])
+def test_credential_segmentation_requires_page_ocr(route):
+    response = _post(route, _pdf(1), False, enable_credential_segmentation=True)
+
+    assert response.status_code == 400
+    assert "enable_credential_segmentation" in response.json()["detail"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("raw", "segmentation", "expected"),
+    [
+        ("居民身份证 | 毕业证书\n姓名：示例人员 | 证书编号：A-01", True, 1),
+        ("毕业证书\n证书编号：A-01", False, 1),
+        (" \n ", True, 0),
+    ],
+)
+def test_credential_segmentation_keeps_fallback_and_empty_outputs(raw, segmentation, expected):
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    respx.post(_OCR).mock(return_value=_ocr_response(raw))
+
+    response = _post("parse-split", _pdf(1), enable_credential_segmentation=segmentation)
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    assert page["page_labels"] == ["certificate"]
+    assert page["page_ocr_contents"] == [{"type": "text", "source": "ocr", "text": raw}] * expected
+
+
+@respx.mock
+def test_credential_segmentation_on_image_uses_effective_page_ocr_setting(monkeypatch):
+    monkeypatch.setenv("PDF_PARSER_PAGE_OCR_ENABLED", "true")
+    respx.post(_LAYOUT).mock(return_value=_layout_response())
+    respx.post(_CLASSIFIER).mock(return_value=_classifier_response("no", "yes"))
+    text = "毕业证书\n证书编号：A-01"
+    respx.post(_OCR).mock(return_value=_ocr_response(text))
+    with BytesIO() as stream:
+        Image.new("RGB", (200, 300), "white").save(stream, "PNG")
+        files = {"file": ("sample.png", stream.getvalue(), "image/png")}
+
+    response = TestClient(app).post(
+        "/api/v1/documents/parse-whole",
+        params={"enable_credential_segmentation": True},
+        files=files,
+    )
+
+    assert response.status_code == 200
+    [page] = response.json()["data"]["doc_recognize_result"]
+    assert page["page_num"] == 1
+    assert page["page_ocr_contents"] == [
+        {"type": "text", "source": "ocr", "document_type": "certificate", "text": text}
+    ]
+
+
+@respx.mock
 @pytest.mark.parametrize(
     "env,explicit,emits", [("true", False, False), ("false", None, False), ("false", True, True)]
 )

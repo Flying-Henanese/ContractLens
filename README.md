@@ -146,6 +146,10 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 `page_labels` 和 `page_ocr_contents`，可与子图增强同时使用。CUDA 与 Ascend 网关
 镜像都通过根目录的依赖锁文件安装 PDF 渲染库。见 [HTTP 页级 OCR](docs/api.md#页级证件标记与整页-ocr)。
 
+开启页级 OCR 后，可按请求用 `enable_credential_segmentation=true` 试用证件文本分段。
+下游可按 `document_type` 筛选证件原文，或将全部 `text` 用空字符串拼接以恢复整页 OCR。
+见 [页级证件文本分段](docs/api.md#页级证件文本分段)。
+
 页级 OCR 开启时，实体证件按需补读默认生效，先从整页 OCR 检查大陆居民身份证字段。
 需要补读时优先复用常规布局中的证件子图，再按需以 `0.4` 对单页重查布局。常规布局
 默认使用 `0.5`。结构化卡面写入 `page_credentials`，原文仍在 `page_ocr_contents`。

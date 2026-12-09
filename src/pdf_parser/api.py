@@ -50,6 +50,9 @@ PageOcrQuery = Annotated[bool | None, Query(description="是否开启页级证�
 CredentialFallbackQuery = Annotated[
     bool | None, Query(description="页级 OCR 命中后是否按需补读实体证件")
 ]
+CredentialSegmentationQuery = Annotated[
+    bool, Query(description="是否按明确边界拆分整页 OCR 中的证件文本")
+]
 
 app = FastAPI(
     title="PDF Parser API",
@@ -70,10 +73,16 @@ def parse_document(
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
     enable_credential_fallback: CredentialFallbackQuery = None,
+    enable_credential_segmentation: CredentialSegmentationQuery = False,
 ) -> ParseResponse:
     """逐页提交 PDF，或解析单张图像。"""
     return _parse_document(
-        file, parse_pdf, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+        file,
+        parse_pdf,
+        enable_id_card_ocr,
+        enable_page_ocr,
+        enable_credential_fallback,
+        segment_credentials=enable_credential_segmentation,
     )
 
 
@@ -87,9 +96,15 @@ def parse_document_whole(
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
     enable_credential_fallback: CredentialFallbackQuery = None,
+    enable_credential_segmentation: CredentialSegmentationQuery = False,
 ) -> ParseResponse:
     return _parse_document(
-        file, parse_pdf_whole, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+        file,
+        parse_pdf_whole,
+        enable_id_card_ocr,
+        enable_page_ocr,
+        enable_credential_fallback,
+        segment_credentials=enable_credential_segmentation,
     )
 
 
@@ -103,9 +118,15 @@ def parse_document_split(
     enable_id_card_ocr: IdCardOcrQuery = None,
     enable_page_ocr: PageOcrQuery = None,
     enable_credential_fallback: CredentialFallbackQuery = None,
+    enable_credential_segmentation: CredentialSegmentationQuery = False,
 ) -> ParseResponse:
     return _parse_document(
-        file, parse_pdf_split, enable_id_card_ocr, enable_page_ocr, enable_credential_fallback
+        file,
+        parse_pdf_split,
+        enable_id_card_ocr,
+        enable_page_ocr,
+        enable_credential_fallback,
+        segment_credentials=enable_credential_segmentation,
     )
 
 
@@ -121,6 +142,8 @@ def _parse_document(
     enable_id_card_ocr: bool | None = None,
     enable_page_ocr: bool | None = None,
     enable_credential_fallback: bool | None = None,
+    *,
+    segment_credentials: bool = False,
 ) -> ParseResponse:
     input_kind = _validate_document_upload(file)
 
@@ -142,6 +165,12 @@ def _parse_document(
             settings.id_card_enabled = enable_id_card_ocr
         if enable_page_ocr is not None:
             settings.page_ocr_enabled = enable_page_ocr
+
+        if segment_credentials and not settings.page_ocr_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="enable_credential_segmentation=true 需要启用页级 OCR",
+            )
 
         if enable_credential_fallback is True and not settings.page_ocr_enabled:
             raise HTTPException(
@@ -172,6 +201,7 @@ def _parse_document(
                 parse_input,
                 is_image=input_kind == "image",
                 candidates=candidates,
+                segment_credentials=segment_credentials,
             )
             if settings.page_ocr_enabled
             else parse_input()

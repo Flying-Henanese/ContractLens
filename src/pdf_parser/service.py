@@ -20,6 +20,7 @@ from pdf_parser.id_card_ocr import IdCardEnhancer
 from pdf_parser.ingestion.image import detect_image_format
 from pdf_parser.ingestion.pdf import PdfPart, count_pdf_pages, iter_pdf_pages, read_pdf_parts
 from pdf_parser.models import PageResult, ParseResponse, ResultData
+from pdf_parser.normalization.credential_segments import segment_credential_text
 from pdf_parser.normalization.id_card import RecognizedIdCard
 from pdf_parser.normalization.paddlex import normalize_page
 from pdf_parser.page_ocr import PageOcrEnhancer
@@ -41,6 +42,7 @@ async def parse_with_page_ocr(
     *,
     is_image: bool,
     candidates: CredentialCandidates | None = None,
+    segment_credentials: bool = False,
 ) -> ParseResponse:
     async with httpx.AsyncClient(
         timeout=settings.timeout_seconds, trust_env=settings.trust_env
@@ -82,6 +84,11 @@ async def parse_with_page_ocr(
         if candidates is not None:
             fallback = CredentialFallback(settings, client, enhancer.request_id)
             await fallback.supplement(pages, candidates, path, is_image=is_image)
+        if segment_credentials:
+            for page in pages:
+                result = extracted[page.page_num]
+                raw_text = "".join(item.text for item in result.contents)
+                page.page_ocr_contents = segment_credential_text(raw_text, result.labels)
         return response
 
 
