@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -12,7 +12,7 @@ import httpx
 from pdf_parser.clients._id_card_http import post_json, validate_endpoint
 from pdf_parser.config import Settings
 from pdf_parser.errors import SystemOneError
-from pdf_parser.models import CredentialSide, PageLabel
+from pdf_parser.models import CredentialFieldVerification, CredentialSide, PageLabel
 
 _LOGGER = logging.getLogger(__name__)
 _CRITERIA = {
@@ -83,6 +83,12 @@ _VISIBILITY_QUESTIONS = {
         ),
         "criteria": {"yes": "可见多份不同的实体身份凭证", "no": "可确认至多一份或无法判断有多份"},
     },
+}
+
+_VERIFICATION_CRITERIA = {
+    "match": "目标字段清晰可辨，全部字符与候选值相同",
+    "mismatch": "目标字段清晰可定位，至少有一处明确字符不同",
+    "unclear": "无法唯一定位目标卡面或无法判断字段是否一致",
 }
 
 
@@ -216,6 +222,58 @@ class SystemOneClient:
             subtype=votes.get("credential_subtype", "unknown"),
             multiple=votes.get("multiple") == "yes",
         )
+
+    async def verify_credential_fields(
+        self,
+        image: str,
+        questions: Mapping[str, str],
+        *,
+        page_num: int,
+        on_retry: Callable[[], None],
+    ) -> dict[str, CredentialFieldVerification]:
+        service = f"第 {page_num} 页 systemone 证件字段复核"
+        body = await post_json(
+            self.client,
+            self.endpoint,
+            {
+                "model": self.settings.systemone_model,
+                "request_id": str(uuid4()),
+                "state": "从文档导出的证件卡面子图。请只依据当前图像核对各候选字段。",
+                "images": [image],
+                "questions": {
+                    name: {
+                        "type": "choice",
+                        "instructions": instructions,
+                        "criteria": _VERIFICATION_CRITERIA,
+                    }
+                    for name, instructions in questions.items()
+                },
+            },
+            service=service,
+            error_type=SystemOneError,
+            timeout=self.settings.page_ocr_verification_timeout_seconds,
+            retries=self.settings.page_ocr_verification_retries,
+            on_retry=on_retry,
+        )
+        answers = body.get("answers")
+        results: dict[str, CredentialFieldVerification] = {}
+        for name in questions:
+            answer = answers.get(name) if isinstance(answers, dict) else None
+            choice = answer.get("choice") if isinstance(answer, dict) else None
+            confidence = answer.get("confidence") if isinstance(answer, dict) else None
+            if (
+                choice not in ("match", "mismatch", "unclear")
+                or type(confidence) not in (int, float)
+                or not 0 <= confidence <= 1
+            ):
+                raise SystemOneError(f"{service}响应格式无效")
+            results[name] = CredentialFieldVerification(
+                decision=choice
+                if confidence >= self.settings.page_ocr_verification_threshold
+                else "unclear",
+                confidence=confidence,
+            )
+        return results
 
     async def classify_page(
         self, image: str, *, page_num: int, on_retry: Callable[[], None]

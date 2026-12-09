@@ -140,8 +140,9 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 | `field_sources` | 各字段的证据列表。每项包含 `source`，子图来源可带 `bbox` |
 | `validation` | 字段验证状态及告警代码，包括身份证号码校验、生日或性别不符、`invalid_valid_period`（有效期限无效）和 `valid_period_issue_age_mismatch`（签发年龄与期限档位不符） |
 | `verification_status` | `single_read_unverified`（单次有效读数）、`cross_checked`（有跨来源核对一致的字段）、`incomplete`（字段不足或类型待核）或 `conflict`（有效读数冲突） |
-| `needs_review` | 状态为 `incomplete` 或 `conflict` 时为 `true` |
+| `needs_review` | OCR 状态为 `incomplete` 或 `conflict`，或任一字段的视觉判定为 `mismatch` 或 `unclear` 时为 `true` |
 | `conflicts` | 可选。按冲突字段记录各候选值、来源及可用坐标 |
+| `field_verifications` | 可选。按字段记录视觉判定 `decision`（`match`、`mismatch`、`unclear`）及模型的 `confidence`（0 至 1）。一期仅输出 `valid_period` |
 
 大陆二代居民身份证的有效期限须为 5 年、10 年、20 年或长期。签发年份须在 2004 年至当年之间。
 固定期限的到期月日应与签发月日一致。2 月 29 日签发且到期年为平年时，到期日为 2 月 28 日。
@@ -162,6 +163,28 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 子图使用 `PDF_PARSER_PAGE_OCR_FALLBACK_CROP_MAX_TOKENS`（默认 768）和
 `PDF_PARSER_PAGE_OCR_FALLBACK_CROP_TIMEOUT_SECONDS`（默认 20 秒）。合法空白子图
 记为未补得字段。上游失败返回 502，耗尽整份请求的 1200 秒预算返回 504。
+
+#### 身份证有效期限视觉复核
+
+三个文档 HTTP 入口可传 `enable_credential_verification=true`。显式查询值优先于
+`PDF_PARSER_PAGE_OCR_CREDENTIAL_VERIFICATION_ENABLED`（默认 `false`）。显式开启时须同时
+启用页级 OCR 和证件按需补读，否则返回 HTTP 400。仅通过环境变量开启时，功能随补读生效。
+
+补读完成后，网关只对有明确单面 `bbox`、有效期限非空、OCR 状态为 `single_read_unverified`
+的大陆居民身份证国徽面调用一次逻辑复核。systemone 使用已导出的高分辨率子图和 OCR 候选值
+做视觉比对。`match` 只提供辅助证据，`mismatch` 和 `unclear` 要求人工复核。
+三种判定均保留 OCR 字段值、来源和卡面级 `verification_status`。关闭或跳过复核时省略
+`field_verifications`，并仅由 OCR 状态决定 `needs_review`。
+
+| 配置 | 默认值与行为 |
+| --- | --- |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_IMAGE_SIDE` | RGB JPEG 最长边 1024 像素，小图保留原尺寸 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_THRESHOLD` | 0.75，低于阈值统一记为 `unclear`，保留原置信度 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_TIMEOUT_SECONDS` | 10 秒，含传输重试 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_RETRIES` | 1 次传输重试，可设为 0 |
+| `PDF_PARSER_PAGE_OCR_VERIFICATION_MAX_PAGES` | 每文档默认最多 8 个复核页，独立于补读回查上限。超出上限的页跳过复核 |
+
+复核请求失败或响应不符合协议时，整份请求返回 HTTP 502。文档处理超时返回 HTTP 504。
 
 ## 票据识别
 

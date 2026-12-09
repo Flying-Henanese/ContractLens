@@ -90,9 +90,19 @@ class _FallbackMetrics:
     low_threshold_layout_ms: float = 0.0
     fallback_crop_classification_ms: float = 0.0
     fallback_crop_ocr_ms: float = 0.0
+    verification_pages: int = 0
+    verification_calls: int = 0
+    verification_match: int = 0
+    verification_mismatch: int = 0
+    verification_unclear: int = 0
+    verification_ms: float = 0.0
+    verification_retries: int = 0
 
     def retry(self) -> None:
         self.fallback_retries += 1
+
+    def retry_verification(self) -> None:
+        self.verification_retries += 1
 
 
 class CredentialFallback:
@@ -138,7 +148,9 @@ class CredentialFallback:
                 "fallback_crop_classified=%d "
                 "fallback_crop_ocr_calls=%d "
                 "fallback_retries=%d review_flagged_pages=%d low_threshold_layout_ms=%.1f "
-                "fallback_crop_classification_ms=%.1f fallback_crop_ocr_ms=%.1f",
+                "fallback_crop_classification_ms=%.1f fallback_crop_ocr_ms=%.1f "
+                "verification_calls=%d verification_match=%d verification_mismatch=%d "
+                "verification_unclear=%d verification_ms=%.1f verification_retries=%d",
                 self.request_id,
                 (time.perf_counter() - started) * 1000,
                 metrics.fallback_pages,
@@ -151,6 +163,12 @@ class CredentialFallback:
                 metrics.low_threshold_layout_ms,
                 metrics.fallback_crop_classification_ms,
                 metrics.fallback_crop_ocr_ms,
+                metrics.verification_calls,
+                metrics.verification_match,
+                metrics.verification_mismatch,
+                metrics.verification_unclear,
+                metrics.verification_ms,
+                metrics.verification_retries,
             )
 
     async def _supplement_page(
@@ -178,6 +196,11 @@ class CredentialFallback:
 
         self.metrics.fallback_pages += 1
         crop_reads = await self._read_crops(page.page_num, initial_crops, candidates.legacy_cards)
+        can_verify = (
+            self.settings.page_ocr_credential_verification_enabled
+            and self.metrics.verification_pages < self.settings.page_ocr_verification_max_pages
+        )
+        crops_by_bbox = {crop.bbox: crop for crop in initial_crops} if can_verify else {}
         results = [
             region.result()
             for region in merge_reads(page_reads, crop_reads, multiple_visible=visibility.multiple)
@@ -219,12 +242,17 @@ class CredentialFallback:
                 if not any(overlaps_existing(crop.bbox, box) for box in existing)
             ]
             crop_reads.extend(await self._read_crops(page.page_num, new_crops, None))
+            if can_verify:
+                crops_by_bbox.update((crop.bbox, crop) for crop in new_crops)
             results = [
                 region.result()
                 for region in merge_reads(
                     page_reads, crop_reads, multiple_visible=visibility.multiple
                 )
             ]
+
+        if crops_by_bbox:
+            await self._verify_located_fields(page.page_num, results, crops_by_bbox)
 
         # Geometry orders the located entries. Preserve the OCR sequence for
         # entries without any region evidence.
@@ -240,6 +268,63 @@ class CredentialFallback:
         return [next(located)[2] if result.bbox is not None else result for result in results] or [
             unknown_credential()
         ]
+
+    async def _verify_located_fields(
+        self, page_num: int, results: list[PageCredential], crops_by_bbox: dict[BBox, Crop]
+    ) -> None:
+        verified_page = False
+        for result in results:
+            period = result.fields.valid_period
+            if (
+                result.credential_type != "mainland_id_card"
+                or result.card_side != "back"
+                or result.verification_status != "single_read_unverified"
+                or not period
+                or result.bbox is None
+                or result.bbox not in crops_by_bbox
+            ):
+                continue
+            crop = crops_by_bbox.pop(result.bbox)
+            if not verified_page:
+                self.metrics.verification_pages += 1
+                verified_page = True
+            await self._verify_valid_period(page_num, result, crop, period)
+
+    async def _verify_valid_period(
+        self, page_num: int, result: PageCredential, crop: Crop, period: str
+    ) -> None:
+        jpeg = await asyncio.to_thread(
+            crop.verification_jpeg, self.settings.page_ocr_verification_max_image_side
+        )
+        questions = {
+            "valid_period": (
+                f"核对图中唯一一张中国大陆居民身份证国徽面的有效期限与候选值「{period}」。"
+                "逐字符比较起止日期或长期，顺序须一致，忽略日期分隔符和空格。"
+                "只按图中可见字符判断，不按证件规则推断，不参照其他日期。"
+                "如果无法确认是唯一单面国徽面、有多张卡面或有效期限无法辨认，选 unclear。"
+            ),
+        }
+        self.metrics.verification_calls += 1
+        started = time.perf_counter()
+        try:
+            answers = await self.classifier.verify_credential_fields(
+                image_data_url("image/jpeg", jpeg),
+                questions,
+                page_num=page_num,
+                on_retry=self.metrics.retry_verification,
+            )
+        finally:
+            self.metrics.verification_ms += (time.perf_counter() - started) * 1000
+        result.field_verifications = answers
+        decision = answers["valid_period"].decision
+        if decision == "match":
+            self.metrics.verification_match += 1
+        else:
+            result.needs_review = True
+            if decision == "mismatch":
+                self.metrics.verification_mismatch += 1
+            else:
+                self.metrics.verification_unclear += 1
 
     async def _check_visibility(
         self, path: Path, page_num: int, *, is_image: bool

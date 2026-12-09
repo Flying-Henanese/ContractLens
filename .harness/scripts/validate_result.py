@@ -64,9 +64,21 @@ def _validate_credentials(page: dict[str, Any], width: int, height: int, path: s
         status = credential["verification_status"]
         conflicts = credential.get("conflicts", {})
         sources = credential["field_sources"]
+        verifications = credential.get("field_verifications", {})
+        if "field_verifications" in credential:
+            _expect(
+                bool(verifications) and all(fields.get(name) for name in verifications),
+                f"{item_path}.field_verifications must cover populated fields",
+            )
         _expect(
-            credential["needs_review"] == (status in {"incomplete", "conflict"}),
-            f"{item_path}.needs_review does not match verification status",
+            credential["needs_review"]
+            == (
+                status in {"incomplete", "conflict"}
+                or any(
+                    item["decision"] in {"mismatch", "unclear"} for item in verifications.values()
+                )
+            ),
+            f"{item_path}.needs_review does not match OCR and visual verification",
         )
         _expect(bool(conflicts) == (status == "conflict"), f"{item_path}.conflicts status mismatch")
         _expect(

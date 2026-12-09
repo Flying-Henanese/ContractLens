@@ -157,6 +157,10 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 支持长期有效和闰日到期特例。正反面有共同读数证据时，发证年龄与期限档位不符会记录弱告警。
 可用 `?enable_credential_fallback=false` 关闭补读。详见 [实体证件按需补读](docs/api.md#实体证件按需补读)。
 
+可按请求传 `enable_credential_verification=true`，对补读后已定位的大陆居民身份证国徽面
+复核单读有效期限。复核默认关闭，结果写入 `field_verifications`。视觉不一致或无法确认时，
+`needs_review=true`，并保留 OCR 候选值。详见 [身份证有效期限视觉复核](docs/api.md#身份证有效期限视觉复核)。
+
 ## 输出结构
 
 ```json

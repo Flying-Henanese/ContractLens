@@ -117,6 +117,37 @@ async def test_classifier_total_timeout_and_cancel_are_distinct():
 
 
 @pytest.mark.asyncio
+async def test_visual_verification_sends_multiple_fields_in_one_request():
+    questions = {"valid_period": "核对合成期限", "issuing_authority": "核对合成机构"}
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        payload = json.loads(request.content)
+        assert payload["images"] == ["synthetic"]
+        assert set(payload["questions"]) == set(questions)
+        assert payload["questions"]["issuing_authority"]["instructions"] == "核对合成机构"
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "valid_period": {"choice": "match", "confidence": 0.90},
+                    "issuing_authority": {"choice": "match", "confidence": 0.60},
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        answers = await SystemOneClient(_settings(), client).verify_credential_fields(
+            "synthetic", questions, page_num=1, on_retry=lambda: pytest.fail("unexpected retry")
+        )
+    assert len(calls) == 1
+    assert answers["valid_period"].decision == "match"
+    assert answers["issuing_authority"].decision == "unclear"
+    assert answers["issuing_authority"].confidence == 0.60
+
+
+@pytest.mark.asyncio
 async def test_ocr_retries_transport_failure_but_never_exposes_response_body():
     requests = []
 

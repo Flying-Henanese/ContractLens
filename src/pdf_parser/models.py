@@ -140,6 +140,11 @@ class CredentialConflictValue(CredentialEvidence):
     value: str
 
 
+class CredentialFieldVerification(BaseModel):
+    decision: Literal["match", "mismatch", "unclear"]
+    confidence: float = Field(ge=0, le=1, strict=True)
+
+
 class PageCredential(BaseModel):
     credential_type: CredentialType
     card_side: CredentialSide
@@ -153,6 +158,9 @@ class PageCredential(BaseModel):
     ]
     needs_review: bool
     conflicts: dict[str, list[CredentialConflictValue]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    field_verifications: dict[str, CredentialFieldVerification] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
 

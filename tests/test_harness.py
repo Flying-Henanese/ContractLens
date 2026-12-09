@@ -150,6 +150,51 @@ def test_result_validator_checks_credential_segment_label(labels, accepted):
             validator.validate(payload)
 
 
+@pytest.mark.parametrize(
+    ("status", "decision", "review_expected"),
+    [
+        ("single_read_unverified", None, False),
+        ("incomplete", None, True),
+        ("single_read_unverified", "match", False),
+        ("single_read_unverified", "mismatch", True),
+        ("single_read_unverified", "unclear", True),
+    ],
+)
+def test_result_validator_enforces_review_for_ocr_and_visual_decisions(
+    status, decision, review_expected
+):
+    validator = _load_validator()
+    payload = _valid_payload()
+    credential = {
+        "credential_type": "mainland_id_card",
+        "card_side": "back",
+        "source": "crop_ocr",
+        "bbox": [5, 10, 80, 60],
+        "fields": {"issuing_authority": "测试机构", "valid_period": "2020-01-01-长期"},
+        "field_sources": {
+            "issuing_authority": [{"source": "crop_ocr"}],
+            "valid_period": [{"source": "crop_ocr"}],
+        },
+        "validation": {"status": "unapplicable"},
+        "verification_status": status,
+        "needs_review": review_expected,
+    }
+    if decision is not None:
+        credential["field_verifications"] = {
+            "valid_period": {"decision": decision, "confidence": 0.97}
+        }
+    page = payload["data"]["doc_recognize_result"][0]
+    page.update(
+        page_labels=["id_card"],
+        page_ocr_contents=[{"text": "合成证件"}],
+        page_credentials=[credential],
+    )
+    validator.validate(payload)
+    credential["needs_review"] = not review_expected
+    with pytest.raises(validator.ContractValidationError, match="needs_review"):
+        validator.validate(payload)
+
+
 @pytest.mark.parametrize("token", ["[身份证1]", "[境外证件2]"])
 def test_result_validator_rejects_incorrect_offshore_reference_token(token):
     validator = _load_validator()

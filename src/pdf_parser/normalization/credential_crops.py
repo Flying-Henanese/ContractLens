@@ -31,10 +31,16 @@ class Crop:
     def classifier_jpeg(self, max_side: int) -> bytes:
         if self.mime_type == "image/jpeg" and max(self.size) <= max_side:
             return self.content
+        return self._rgb_jpeg(max_side, quality=85)
+
+    def verification_jpeg(self, max_side: int) -> bytes:
+        return self._rgb_jpeg(max_side, quality=95)
+
+    def _rgb_jpeg(self, max_side: int, *, quality: int) -> bytes:
         try:
             with Image.open(BytesIO(self.content)) as image, BytesIO() as output:
                 image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-                image.convert("RGB").save(output, "JPEG", quality=85)
+                image.convert("RGB").save(output, "JPEG", quality=quality)
                 return output.getvalue()
         except (OSError, ValueError, Image.DecompressionBombError):
             raise PaddleXError("PaddleX 证件候选子图解码失败") from None
