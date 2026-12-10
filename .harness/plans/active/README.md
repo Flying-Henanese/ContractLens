@@ -2,7 +2,7 @@
 
 | 计划 | 目标 | 状态 | 最后更新 |
 | --- | --- | --- | --- |
-| [`2026-12-10-native-compose-env-selection.md`](2026-12-10-native-compose-env-selection.md) | 双平台默认四卡共卡，迁移到原生 Compose 并分步验收 T4 | active | 2026-12-10 |
+| [`2026-12-10-native-compose-env-selection.md`](2026-12-10-native-compose-env-selection.md) | 原生 Compose 与 T4 共卡已验收，昇腾实机待验证 | active | 2026-12-10 |
 | [`2026-12-08-credential-ocr-follow-up.md`](2026-12-08-credential-ocr-follow-up.md) | 解决第 9 页整页 OCR 截断并补 47 页回归，治理字段静默错读并按样本扩展证件 | active | 2026-12-09 |
 | [`2026-12-07-page-level-document-ocr.md`](2026-12-07-page-level-document-ocr.md) | 证件文本分段与兼容输出 | active | 2026-12-09 |
 | [`2026-11-22-ascend-performance-diagnosis.md`](2026-11-22-ascend-performance-diagnosis.md) | 定位 910B 文档解析瓶颈并验证调参收益 | active | 2026-11-30 |

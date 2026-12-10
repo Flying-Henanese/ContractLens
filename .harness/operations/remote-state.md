@@ -2,6 +2,41 @@
 
 本文件记录会过期的远端运行观测，不是客户端配置或永久产品规格。每次依赖这些信息前必须重新运行健康检查并核对实际响应。
 
+## 2026-12-10 T4 原生 Compose 迁移与四卡共卡对照
+
+`/home/mineru_dev/projects/ContractLens` 保留 `codex/ascend-npu-colocated` 分支，
+从 `6d14891` 快进到 `0cb16fa`。Compose v2.35.1 下，旧入口与候选原生分卡 `.env`
+的完整渲染 JSON 相等。设置 `COMPOSE_FILE=compose.cuda.yaml` 后复用三个既有容器，
+`8888/openapi.json`、`8880/health`、`8118/v1/models` 均返回 HTTP 200。未构建或拉取镜像。
+
+分卡时 PaddleX 使用 GPU 0，vLLM 在 GPU 1–4 上运行 DP4，每 rank 预算为 `0.35`。
+PaddleX CLI 和网关 `/api/v1/documents/parse` 分别解析一页合成扫描 PDF 并通过严格契约。
+
+共卡候选沿用原项目名、模型、端口和业务参数，使用本机现有的 `nginx:1.29.7-alpine`。
+分卡栈 `down --remove-orphans` 释放设备后，将 `.env` 的 `COMPOSE_FILE` 改为
+`compose.cuda.yaml:compose.colocated.cuda.yaml`。从开始停机到七个服务均健康用时 275 秒，
+三个端点均返回 HTTP 200。`nvidia-smi` 与容器进程确认 `pipeline-1` 至 `pipeline-4` 各在
+对应的 GPU 1–4 上运行，共享 vLLM 在这四张卡上均有计算进程。容器运行配置为 DP4、`mp`、
+每 rank 显存预算 `0.35`，模型为 `PaddleOCR-VL-1.8-0.9B`。单页 CLI 和网关烟测均通过，
+两种拓扑的四份结果均识别预期标题及一张表格。
+
+网关、Nginx、vLLM、PaddleX worker 的镜像 ID 前 12 位分别为 `d70f652ae80e`、
+`d5030d429039`、`e8b06b2d1814`、`37410a301569`。PaddleX 和 PaddleOCR 均为 3.8.0，
+vLLM 为 0.19.0。
+
+对照使用同一份 8 页含正文和表格的合成扫描 PDF。经网关 `/api/v1/documents/parse-split`
+关闭页级 OCR 和证件子图增强，预热一次，再以并发 2 提交 8 次完整文档。按响应契约和页序统计
+成功页数，显存为负载阶段每秒采样的整卡总值。GPU 0 包含同宿主机其他任务。
+
+| 拓扑 | 成功请求／页 | 页/秒 | 请求 P95（秒） | 超时／重启 | GPU 0–4 显存峰值（MiB） |
+| --- | --- | ---: | ---: | --- | --- |
+| 分卡 | 8/8、64 | 1.478 | 11.000 | 0／0 | 14179、5033、4525、4277、4533 |
+| 四卡共卡 | 8/8、64 | 3.044 | 6.912 | 0／0 | 6523、4595、4515、4647、4489 |
+
+共卡吞吐为分卡的 2.06 倍。复核七个容器均健康、重启计数为零，容器状态和近期日志的
+OOM 计数为零。T4 保留共卡拓扑，分卡 `.env` 与旧入口的基线留在宿主机受限目录。
+烟测和对照摘要位于本机 `output/smoke/t4-native-compose-{split,colocated}-*.json`。
+
 ## 2026-12-09 T4 CUDA 证件 OCR 复核修补上线
 
 T4 的 `codex/ascend-npu-colocated` 通过 `git pull --ff-only` 从 `1c58e67` 更新至
