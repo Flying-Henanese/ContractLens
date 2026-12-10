@@ -54,8 +54,38 @@ def test_graduation_certificate_keeps_school_and_signatory_together():
     ]
 
 
-def test_separate_certificates_of_the_same_type_do_not_merge():
-    second = "毕业证书\n另一位示例人员修完规定课程，准予毕业。\n证书编号：乙-02\n"
+@pytest.mark.parametrize("prefix", ["普通高等学校", "成人高等教育", "高等教育自学考试"])
+def test_graduation_certificate_absorbs_adjacent_standard_prefix(prefix):
+    header = "资质材料\r\n"
+    certificate = f"## {prefix}\r\n \r\n" + CERTIFICATE
+    raw = header + FRONT + certificate
+
+    items = segment_credential_text(raw, ["id_card", "certificate"])
+
+    assert [(item.document_type, item.text) for item in items] == [
+        (None, header),
+        ("id_card", FRONT),
+        ("certificate", certificate),
+    ]
+    assert "".join(item.text for item in items) == raw
+
+
+def test_graduation_certificate_leaves_prefix_separated_by_prose_untyped():
+    header = "普通高等学校\n\n附件说明\n\n"
+    raw = header + CERTIFICATE
+
+    items = segment_credential_text(raw, ["certificate"])
+
+    assert [(item.document_type, item.text) for item in items] == [
+        (None, header),
+        ("certificate", CERTIFICATE),
+    ]
+    assert "".join(item.text for item in items) == raw
+
+
+@pytest.mark.parametrize("prefix", ["", "普通高等学校\n\n"])
+def test_separate_certificates_of_the_same_type_do_not_merge(prefix):
+    second = prefix + "毕业证书\n另一位示例人员修完规定课程，准予毕业。\n证书编号：乙-02\n"
 
     items = segment_credential_text(CERTIFICATE + second, ["certificate"])
 

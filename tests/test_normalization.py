@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from pdf_parser.models import DocumentDetail, PageResult, SealDetail
+from pdf_parser.normalization.id_card import RecognizedIdCard
 from pdf_parser.normalization.paddlex import normalize_page
 
 
@@ -51,6 +52,124 @@ def test_normalize_page_uses_ocr_for_empty_table_block():
     assert result.document_details[1].layout_fallback_text == ""
     assert result.document_details[1].layout_bbox == [100, 200, 900, 800]
     assert result.document_details[1].position[0].points[2].x == 900
+
+
+def test_only_table_html_repairs_the_duplicate_img_alt_quote():
+    invalid_image = '<img src="crop.png" alt="Image"" />'
+    valid_html = (
+        '<img title=\'example alt="Image""\' alt="Image" /> '
+        '<!-- <img alt="Image"" /> --> '
+        '<TEXTAREA><img alt="Image"" /></textarea> '
+        'alt="Image""'
+    )
+    table = f"<table><tr><td>{invalid_image}{valid_html}</td></tr></table>"
+    raw = {
+        "prunedResult": {
+            "parsing_res_list": [
+                {"block_label": "Table", "block_content": table},
+                {"block_label": "text", "block_content": invalid_image},
+            ],
+        }
+    }
+
+    result = normalize_page(raw, page_num=1, started_at=time.perf_counter())
+
+    fixed_image = '<img src="crop.png" alt="Image" />'
+    fixed_table = f"<table><tr><td>{fixed_image}{valid_html}</td></tr></table>"
+    table_detail, text_detail = result.document_details
+    assert table_detail.text == table_detail.layout_fallback_text == fixed_table
+    assert text_detail.text == text_detail.layout_fallback_text == invalid_image
+    assert result.document_content == f"{fixed_table}\n{invalid_image}"
+
+
+def test_mixed_block_orders_follow_paddlex_reading_order():
+    blocks = [
+        {"block_label": "header", "block_order": None, "text": "页眉"},
+        {
+            "block_label": "text",
+            "block_order": 1,
+            "block_bbox": [20, 55, 100, 80],
+            "text": "左栏",
+        },
+        {
+            "block_label": "text",
+            "block_order": 2,
+            "block_bbox": [120, 50, 200, 75],
+            "text": "右栏",
+        },
+        {
+            "block_label": "table",
+            "block_order": None,
+            "block_bbox": [20, 100, 200, 200],
+            "text": "<table><tr><td>甲</td></tr></table>",
+        },
+        {"block_label": "seal", "block_order": 3, "block_bbox": [90, 210, 140, 260]},
+        {
+            "block_label": "text",
+            "block_order": 4,
+            "block_bbox": [20, 240, 150, 270],
+            "text": "表格后正文",
+        },
+    ]
+
+    result = normalize_page(
+        {"prunedResult": {"parsing_res_list": blocks}},
+        page_num=1,
+        started_at=time.perf_counter(),
+        id_cards=[RecognizedIdCard((20, 300, 200, 400), "id_card", 0.99, "姓名：样例")],
+    )
+
+    assert [detail.layout_label for detail in result.document_details] == [
+        "header",
+        "text",
+        "text",
+        "table",
+        "text",
+        "image",
+        "seal",
+    ]
+    assert result.document_content.startswith("页眉\n左栏\n右栏\n<table>")
+    orders = [detail.layout_order for detail in result.document_details]
+    assert orders == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert [detail.layout_reading_index for detail in result.document_details] == list(range(7))
+    assert [ref.target_id for ref in result.content_references] == [
+        "page-1-id-card-1",
+        "page-1-seal-1",
+    ]
+    for ref in result.content_references:
+        assert result.document_content[ref.start_offset : ref.end_offset] == ref.token
+
+
+def test_fully_numbered_blocks_keep_paddlex_order_values():
+    raw = {
+        "prunedResult": {
+            "parsing_res_list": [
+                {"block_order": 7, "text": "第二段"},
+                {"block_order": 2, "text": "第一段"},
+            ],
+        }
+    }
+
+    result = normalize_page(raw, page_num=1, started_at=time.perf_counter())
+
+    assert result.document_content == "第一段\n第二段"
+    assert [detail.layout_order for detail in result.document_details] == [2.0, 7.0]
+
+
+def test_appended_seal_order_does_not_collide_with_numbered_block():
+    raw = {
+        "prunedResult": {
+            "parsing_res_list": [
+                {"block_order": 1, "text": "正文"},
+                {"block_label": "seal", "block_order": 2, "block_bbox": [10, 20, 40, 50]},
+            ],
+        }
+    }
+
+    result = normalize_page(raw, page_num=1, started_at=time.perf_counter())
+
+    assert result.document_content == "正文\n[印章1]"
+    assert [detail.layout_order for detail in result.document_details] == [0.0, 1.0]
 
 
 def test_seal_polygons_are_translated_with_actual_markdown_crop_bbox():

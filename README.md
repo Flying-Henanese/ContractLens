@@ -141,6 +141,7 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 镜像都通过根目录的依赖锁文件安装 PDF 渲染库。见 [HTTP 页级 OCR](docs/api.md#页级证件标记与整页-ocr)。
 
 开启页级 OCR 后，可按请求用 `enable_credential_segmentation=true` 试用证件文本分段。
+分行识别的标准毕业证书前缀会随紧邻的标题归入同一证书片段，允许两行之间有空行。
 下游可按 `document_type` 筛选证件原文，或将全部 `text` 用空字符串拼接以恢复整页 OCR。
 见 [页级证件文本分段](docs/api.md#页级证件文本分段)。
 
@@ -211,7 +212,12 @@ CLI 参数优先于环境变量。默认不继承系统代理，避免内网 Pad
 }
 ```
 
-`layout_fallback_text` 保留 PaddleX 版面块的 `block_content` 或 `text`，包括表格 HTML。
+PaddleX 为页内所有块提供 `block_order` 时，普通版面元素按该值排序。存在未编号块时，
+沿用普通版面元素在 PaddleX 原始列表中的阅读顺序，并按最终详情的零基下标设置 `layout_order`。
+最终详情的序号出现重复或倒序时，也按零基下标重新编号。
+
+`layout_fallback_text` 来自 PaddleX 版面块的 `block_content` 或 `text`，包括表格 HTML。
+表格 HTML 会修复 `<img>` 的 `alt="Image""` 多余引号。
 普通块原文为空时，`text` 可用框内 OCR 补充。`markdown.images` 的印章图片键可用于定位，
 网关输出不携带该字段中的 Base64 图片。
 

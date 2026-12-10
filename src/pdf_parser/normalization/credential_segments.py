@@ -19,8 +19,9 @@ from pdf_parser.normalization.id_card import _BACK_FIELDS, _MAINLAND_LABELS, _sp
 
 DocumentType = Literal["id_card", "certificate"]
 
+_CERTIFICATE_TITLE_PREFIX = re.compile(r"普通高等学校|成人高等教育|高等教育自学考试")
 _CERTIFICATE_TITLE = re.compile(
-    r"(?:普通高等学校|成人高等教育|高等教育自学考试)?毕业证书|"
+    rf"(?:{_CERTIFICATE_TITLE_PREFIX.pattern})?毕业证书|"
     r"(?:学士|硕士|博士)?学位证书|(?:职业|专业技术)?资格证书|资质证书|结业证书|营业执照"
 )
 _CERTIFICATE_EVIDENCE = re.compile(
@@ -193,15 +194,34 @@ def _card_spans(lines: list[str]) -> list[_Span] | None:
 
 
 def _certificate_spans(lines: list[str], cards: list[_Span]) -> list[_Span] | None:
-    titles = [index for index, line in enumerate(lines) if _CERTIFICATE_TITLE.fullmatch(line)]
+    titles: dict[int, int] = {}
+    previous_nonempty = -1
+    for index, line in enumerate(lines):
+        if not line:
+            continue
+        if _CERTIFICATE_TITLE.fullmatch(line):
+            start = index
+            if (
+                line == "毕业证书"
+                and previous_nonempty >= 0
+                and _CERTIFICATE_TITLE_PREFIX.fullmatch(lines[previous_nonempty])
+                and not any(card.start <= previous_nonempty < card.end for card in cards)
+            ):
+                start = previous_nonempty
+            titles[start] = index
+        previous_nonempty = index
+
     boundaries = sorted([*titles, *(card.start for card in cards), len(lines)])
     spans: list[_Span] = []
-    title_set = set(titles)
     for start, limit in pairwise(boundaries):
-        if start not in title_set:
+        title = titles.get(start)
+        if title is None:
             continue
+        body_start = title + 1
         evidence = [
-            index for index in range(start + 1, limit) if _CERTIFICATE_EVIDENCE.search(lines[index])
+            index
+            for index in range(body_start, limit)
+            if _CERTIFICATE_EVIDENCE.search(lines[index])
         ]
         if not evidence or any(
             line
@@ -210,7 +230,7 @@ def _certificate_spans(lines: list[str], cards: list[_Span]) -> list[_Span] | No
                 or _CERTIFICATE_CONTEXT.search(line)
                 or _CERTIFICATE_FOOTER.search(line)
             )
-            for line in lines[start + 1 : evidence[-1]]
+            for line in lines[body_start : evidence[-1]]
         ):
             return None
         end = _skip_blanks(lines, evidence[-1] + 1)

@@ -29,6 +29,10 @@ Content-Type 匹配，通过签名校验后以单张图像请求 PaddleX。
 三个入口均按原文页号返回 `data.doc_recognize_result`。提交的整份 PDF 或某段缺页、请求失败时，
 整份文档返回失败。文档解析等待和 PaddleX 客户端超时配置均为 1200 秒。
 
+页内存在未编号的版面块时，普通详情沿用 PaddleX 原始列表顺序，`layout_order` 为最终详情的
+零基下标。全部块都有 `block_order` 时，普通详情按该值排序。最终序号重复或倒序时按零基下标
+重新编号。表格详情的 `<img>` 属性 `alt="Image""` 会被修复为 `alt="Image"`。
+
 不接收 DOC、DOCX 或其他 Office 文档；请先在业务侧转换为 PDF 或受支持图像。
 
 PDF 调用示例：
@@ -114,6 +118,8 @@ curl.exe -X POST "http://127.0.0.1:8888/api/v1/documents/parse-split?enable_page
 - 分段成功时，`page_ocr_contents` 按原文顺序返回整行片段。身份证卡面和证书分别标记
   `document_type: "id_card"` 和 `document_type: "certificate"`，对应类型必须出现在
   `page_labels`。普通文字省略 `document_type`。
+- `普通高等学校`、`成人高等教育`、`高等教育自学考试` 单独成行，且下一非空行是
+  `毕业证书` 时，前缀随标题进入同一 `certificate` 片段。
 - 使用 `"".join(item["text"] for item in page["page_ocr_contents"])` 可逐字恢复分段前
   的 OCR 原文及换行。开启分段的调用方应读取整个数组。
 - 边界不清、行内交错和电子证照页保留单条整页文本；未命中页和合法空白 OCR 返回空数组。

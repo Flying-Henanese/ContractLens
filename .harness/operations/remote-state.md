@@ -2,6 +2,23 @@
 
 本文件记录会过期的远端运行观测，不是客户端配置或永久产品规格。每次依赖这些信息前必须重新运行健康检查并核对实际响应。
 
+## 2026-12-10 T4 PaddleX 单页块序核对
+
+T4 项目分支为 `codex/ascend-npu-colocated`，工作区干净，`git rev-parse --short HEAD`
+返回 `d033375`。`PDF_PARSER_ENDPOINT=http://192.168.0.67:8880 uv run pdf-parser health`
+返回 `errorCode=0`。以 `PaddleXClient.parse_pdf_page` 将 47 页技术样本的第 14 页提交至
+`POST /layout-parsing`，使用 `fileType=0`、`layoutThreshold=0.5`、`visualize=false`。
+
+`prunedResult.parsing_res_list` 按原始位置返回 10 块，`block_id` 依次为 0 到 9。
+页眉位于索引 0、表格位于索引 4，两块的 `block_order` 均为空。有编号的块在列表中依次为
+1 到 8，页眉先于标题，表格先于下方正文。该页支持直接沿用混合编号列表中的阅读顺序。
+脱敏标签、编号和坐标保存在 `output/smoke/t4-layout-order-stage1-page14-2026-12-10.json`。
+
+再次请求同一页后，在本地用阶段 1 的归一化代码处理响应，并在内存中通过
+`validate_result.py` 严格契约校验。保留普通版面元素的原始顺序，10 项 `layout_order`
+连续为 0 到 9，两条印章引用的偏移与目标均通过校验。四列表格源 HTML 中该异常属性出现
+0 次。脱敏验证见 `output/smoke/t4-layout-order-stage1-page14-local-validation-2026-12-10.json`。
+
 ## 2026-12-10 T4 原生 Compose 迁移与四卡共卡对照
 
 `/home/mineru_dev/projects/ContractLens` 保留 `codex/ascend-npu-colocated` 分支，

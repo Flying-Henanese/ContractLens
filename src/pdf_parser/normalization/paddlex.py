@@ -1,12 +1,27 @@
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterable
+from itertools import pairwise
 from typing import Any
 
 from pdf_parser.models import DocumentDetail, PageResult, Point, Position
 from pdf_parser.normalization.id_card import RecognizedIdCard, make_id_card_detail
 from pdf_parser.normalization.seal import append_seal_details, build_content
+
+_HTML_TAG_PART = r"""(?:[^<>"']|"[^"]*"|'[^']*')"""
+_HTML_TEXT_ELEMENTS = r"textarea|title|script|style|xmp|iframe|noembed|noframes|noscript"
+# Consume comments and literal text elements whole, so image-shaped text stays intact.
+_TABLE_HTML_TOKEN = re.compile(
+    r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|"
+    rf"(?i:<(?P<text_element>{_HTML_TEXT_ELEMENTS})(?=[\s/>]){_HTML_TAG_PART}*>"
+    r".*?</(?P=text_element)\s*>)|"
+    rf'''(?P<img_prefix><img(?=\s){_HTML_TAG_PART}*?\salt="Image")"'''
+    rf"(?P<img_suffix>(?=\s|/?>){_HTML_TAG_PART}*>)|"
+    rf"</?[a-zA-Z]{_HTML_TAG_PART}*>",
+    re.DOTALL,
+)
 
 LABEL_TYPE_MAP = {
     "doc_title": "Title",
@@ -36,7 +51,7 @@ def normalize_page(
 
     raw_blocks = pruned.get("parsing_res_list") or []
     blocks = [block for block in raw_blocks if isinstance(block, dict)]
-    blocks.sort(key=_block_sort_key)
+    has_unordered_blocks = any(_float_or_none(block.get("block_order")) is None for block in blocks)
     seal_blocks = [
         block
         for block in blocks
@@ -47,6 +62,10 @@ def normalize_page(
         for block in blocks
         if str(block.get("block_label") or block.get("label") or "").lower() != "seal"
     ]
+    # PaddleX includes unnumbered blocks in reading order in the original list.
+    if not has_unordered_blocks:
+        blocks.sort(key=_block_sort_key)
+    seal_blocks.sort(key=_block_sort_key)
     seal_results = pruned.get("seal_res_list") or []
 
     details: list[DocumentDetail] = []
@@ -54,6 +73,13 @@ def normalize_page(
         bbox = _bbox(block.get("block_bbox") or block.get("bbox"))
         label = str(block.get("block_label") or block.get("label") or "text")
         layout_fallback_text = _clean_text(block.get("block_content") or block.get("text"))
+        if label.lower() == "table":
+            layout_fallback_text = _TABLE_HTML_TOKEN.sub(
+                lambda token: (
+                    token["img_prefix"] + token["img_suffix"] if token["img_prefix"] else token[0]
+                ),
+                layout_fallback_text,
+            )
         text = layout_fallback_text
         if not text and bbox:
             text = _text_inside_bbox(ocr_lines, bbox)
@@ -86,6 +112,13 @@ def normalize_page(
         if not any(detail.text.strip() for detail in details):
             markdown_prefix = _clean_text((raw_page.get("markdown") or {}).get("text"))
         _apply_id_cards(details, id_cards, page_num)
+
+    # Appended seals and inserted cards can also collide with explicit PaddleX orders.
+    if has_unordered_blocks or any(
+        previous.layout_order >= current.layout_order for previous, current in pairwise(details)
+    ):
+        for index, detail in enumerate(details):
+            detail.layout_order = float(index)
     content, content_references = build_content(details, prefix=markdown_prefix)
 
     if not content:
@@ -262,9 +295,9 @@ def _text_inside_bbox(
 
 def _block_sort_key(block: dict[str, Any]) -> tuple[float, float, float]:
     order = _float_or_none(block.get("block_order"))
-    bbox = _bbox(block.get("block_bbox") or block.get("bbox"))
     if order is not None:
         return (0, order, 0)
+    bbox = _bbox(block.get("block_bbox") or block.get("bbox"))
     if bbox:
         return (1, bbox[1], bbox[0])
     return (2, _float_or_none(block.get("block_id")) or 0, 0)
