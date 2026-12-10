@@ -21,18 +21,18 @@ git diff --check
 
 ## Compose 检查
 
-以下命令假定当前目录为 `paddleocr-server/`。环境文件可以预设平台和拓扑，因此各命令
-显式设置平台和模式。环境文件的选择方式见[运行配置](../context/runtime-and-config.md#configuration-layering)。
+从仓库根目录预览六种拓扑。两种共卡拓扑读取模板的 `COMPOSE_FILE`，分卡拓扑通过 `-f`
+指定文件。环境文件的选择方式见[运行配置](../context/runtime-and-config.md#configuration-layering)。
 
 ```bash
-cd ..
-CONTRACTLENS_PLATFORM=cuda CONTRACTLENS_PIPELINE_MODE=single bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=single bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=replicas \
-  CONTRACTLENS_PIPELINE_WORKERS=2 bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=replicas \
-  CONTRACTLENS_PIPELINE_WORKERS=4 bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend CONTRACTLENS_PIPELINE_MODE=colocated bash scripts/docker.sh config
+docker compose --env-file .env.template -f compose.cuda.yaml config --quiet
+docker compose --env-file .env.template config --quiet
+docker compose --env-file .env.ascend.template -f compose.ascend.yaml config --quiet
+docker compose --env-file .env.ascend.template -f compose.ascend.yaml \
+  -f compose.replicas.ascend.yaml config --quiet
+docker compose --env-file .env.ascend.template -f compose.ascend.yaml \
+  -f compose.replicas.ascend.yaml -f compose.replicas4.ascend.yaml config --quiet
+docker compose --env-file .env.ascend.template config --quiet
 ```
 
 ## 服务检查
@@ -49,7 +49,8 @@ curl --fail http://127.0.0.1:8880/health
 
 - VLM 的 `/v1/models` 正常。
 - 网关、PaddleX 与 VLM 的容器 healthcheck 为 `healthy`。使用副本或共卡模式时，
-  确认代理和全部 worker 健康，并核对实际 NPU 映射和生成的 `/tmp/pipeline-replicas.yaml`。
+  确认代理和全部 worker 健康，并核对实际 GPU/NPU 映射。Ascend worker 还需核对生成的
+  `/tmp/pipeline-replicas.yaml`。
 - Ascend vLLM 的 `8118` 在容器内检查，启动日志应显示实际加载的本地模型和预期的 DP rank。
 - 分配的每张 GPU/NPU 加载了预期模型。
 - 多实例场景下设备均能产生推理负载。

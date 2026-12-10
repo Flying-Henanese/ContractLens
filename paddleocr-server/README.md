@@ -2,10 +2,9 @@
 
 ## ContractLens production boundary
 
-This directory is an imported inference module, not the production deployment
-entry point. From the ContractLens repository root, use `scripts/docker.sh` with
-the root `compose.yaml` or `compose.ascend.yaml`; it manages the gateway, PaddleX,
-and vLLM as one lifecycle. The local Compose and host-start examples below are
+This directory contains the imported inference module. From the ContractLens
+repository root, set `COMPOSE_FILE` in `.env` and use `docker compose` to manage
+the gateway, PaddleX and vLLM as one lifecycle. The local Compose and host-start examples below are
 historical inference-only references. Do not use them to deploy ContractLens: they
 omit the gateway and can conflict with the root services and ports.
 

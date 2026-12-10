@@ -1,0 +1,69 @@
+# Service definitions inherited by the platform Compose files.
+services:
+  cuda-pipeline:
+    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${API_IMAGE_TAG:-paddleocr3.8-nvidia-gpu}
+    user: root
+    init: true
+    depends_on:
+      paddleocr-vlm-server:
+        condition: service_healthy
+    command:
+      - paddlex
+      - --serve
+      - --pipeline
+      - /opt/paddleocr-server/PaddleOCR-VL-1.8.yaml
+      - --device
+      - gpu:0
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    volumes:
+      - ./paddleocr-server:/opt/paddleocr-server:ro
+      - ${PADDLEX_CACHE_DIR:-/home/mineru_dev/.paddlex}:/home/paddleocr/.paddlex
+    shm_size: 64gb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+  pipeline-proxy:
+    image: ${PIPELINE_PROXY_IMAGE:-nginx:1.29.7-alpine}
+    init: true
+    restart: unless-stopped
+    environment:
+      PIPELINE_2_STATE: ""
+      PIPELINE_EXTRA_UPSTREAMS: ""
+      NGINX_ENVSUBST_FILTER: ^PIPELINE_(2_STATE|EXTRA_UPSTREAMS)$
+    ports:
+      - "${API_PORT:-8880}:8080"
+    volumes:
+      - ./paddleocr-server/nginx/replicas.conf.template:/etc/nginx/templates/default.conf.template:ro
+    tmpfs:
+      - /var/cache/nginx:size=64m,mode=1777
+    depends_on:
+      pipeline-1:
+        condition: service_healthy
+      pipeline-2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  pipeline-proxy-4:
+    extends:
+      service: pipeline-proxy
+    environment:
+      PIPELINE_EXTRA_UPSTREAMS: >-
+        server pipeline-3:8080 resolve max_fails=1 fail_timeout=10s;
+        server pipeline-4:8080 resolve max_fails=1 fail_timeout=10s;
+    depends_on:
+      pipeline-3:
+        condition: service_healthy
+      pipeline-4:
+        condition: service_healthy

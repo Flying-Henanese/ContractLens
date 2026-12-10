@@ -19,10 +19,10 @@ data-parallel-backend: mp
 Pipeline 只配置一个 vLLM API 地址。vLLM 在该入口后调度多个 DP rank，不需要
 额外的反向代理或手工维护多个服务地址。
 
-运行时的 `data-parallel-size` 由 `VLM_DATA_PARALLEL_SIZE` 提供，根 Compose 默认
-CUDA 为 `2`，Ascend `single`/`replicas` 为 `3`；Ascend `colocated` 模式（`../.env.ascend.template`
-默认开启）会由 `scripts/docker.sh` 强制导出 `VLM_DATA_PARALLEL_SIZE=4`、
-`VLM_DATA_PARALLEL_BACKEND=mp` 与按数值升序排列的 `VLM_NPU_IDS`。设备列表数量必须与模型实例数一致。
+分卡模式从 `VLM_DATA_PARALLEL_SIZE` 获取并行副本数，CUDA 默认 `2`，Ascend 默认 `3`。
+两种模板均选择共卡，overlay 固定四个 rank 和 `mp`。昇腾共卡从
+`CONTRACTLENS_COLOCATED_VLM_RT_IDS` 读取四个互异且数值升序的 CANN 可见编号。
+设备列表数量必须与模型实例数一致。
 
 ## 显存与调度
 
@@ -33,7 +33,8 @@ max-num-batched-tokens: 16384
 ```
 
 - `gpu-memory-utilization` 控制每个实例可使用的显存比例；在昇腾环境中沿用该
-  参数名，但对应 NPU HBM 使用比例。
+  参数名，但对应 NPU HBM 使用比例。共卡每卡预算通过
+  `COLOCATED_VLM_GPU_MEMORY_UTILIZATION` 设置，CUDA 模板为 `0.35`，昇腾模板为 `0.3`。
 - `max-num-seqs` 控制每个模型实例同时调度的最大序列数。
 - `max-num-batched-tokens` 控制单轮调度允许的最大 token 批量。
 
@@ -68,7 +69,9 @@ VLM_MAX_NUM_SEQS
 VLM_MAX_NUM_BATCHED_TOKENS
 ```
 
-CUDA 使用 `VLM_GPU_IDS`，昇腾使用 `VLM_NPU_IDS`。CUDA 入口脚本会拒绝以下配置：
+CUDA 分卡使用 `VLM_GPU_IDS`，昇腾分卡使用 `VLM_NPU_IDS`。共卡通过
+`CONTRACTLENS_COLOCATED_DEVICE_{1..4}` 选择四张物理卡，昇腾另配 CANN 可见编号。
+CUDA 入口脚本会拒绝以下配置：
 
 - 数据并行大小不是正整数。
 - 并行后端不是 `mp` 或 `ray`。
@@ -80,9 +83,9 @@ Compose 解析均需配合部署前设备预检。
 
 ## 设备隔离
 
-- 默认和普通副本部署的 Pipeline 与 VLM 设备分离。Ascend `colocated` 模式每卡部署
-  一个 Pipeline worker 和一个 vLLM DP rank，共享一个 vLLM API Server。
-- CUDA 通过 `CUDA_VISIBLE_DEVICES` 暴露物理 GPU。
+- 分卡部署的 Pipeline 与 VLM 设备分离。两种平台的 `colocated` 模式每卡运行一个
+  Pipeline worker 和一个 vLLM rank，四个 rank 共用一个 vLLM API Server。
+- CUDA 共卡由 Compose 分配物理 GPU，`CUDA_VISIBLE_DEVICES` 使用容器可见编号。
 - 昇腾通过 `ASCEND_RT_VISIBLE_DEVICES` 选择可见 NPU，副本的显式设备挂载与可见编号需在实机核对。
 - 容器内设备会重新编号，Pipeline 使用 `gpu:0` 或 `npu:0` 是预期行为。
 - `start_vl.sh` 会检查 CUDA 设备重叠；CUDA 和昇腾 Compose 当前不会交叉比较

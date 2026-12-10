@@ -65,25 +65,21 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 
 ## Compose 拓扑
 
-- `scripts/docker.sh` 按 `CONTRACTLENS_PLATFORM` 选择 `compose.yaml`（CUDA）或
-  `compose.ascend.yaml`，平台值缺省时使用 CUDA。`up` 与 `down` 均传递 `--remove-orphans`。
-  详见[环境文件和平台选择规则](../../paddleocr-server/.harness/context/runtime-and-config.md#configuration-layering)。
-- CUDA 使用单 Pipeline。Ascend 的 `CONTRACTLENS_PIPELINE_MODE` 先取非空 Shell 值，再取所选
-  环境文件的值，两处均无非空值时使用 `single`。`CONTRACTLENS_PIPELINE_WORKERS` 和
-  `CONTRACTLENS_COLOCATED_*` 使用同样的取值顺序。`.env.ascend.template` 自带平台 `ascend`
-  和模式 `colocated`，可通过 `CONTRACTLENS_ENV_FILE` 选用，或复制为 `.env`（也可在无 `.env` 时
-  复制为 `.env.ascend`）。单 Pipeline 模式下网关等待 `paddleocr-vl-api`，Pipeline 等待 vLLM 健康。
-- 选择 `CONTRACTLENS_PIPELINE_MODE=replicas` 时，可通过
-  `CONTRACTLENS_PIPELINE_WORKERS=2` 或 `4` 选择副本数。Overlay 将 `paddleocr-vl-api` 替换为
+- 在仓库根目录运行 `docker compose`，由 `.env` 的 `COMPOSE_FILE` 选择基础文件及 overlay。
+  CUDA 基础文件为 `compose.cuda.yaml`，昇腾为 `compose.ascend.yaml`。两份模板都选用四卡共卡。
+  仅使用基础文件时运行单 Pipeline，网关等待 `paddleocr-vl-api`，Pipeline 等待 vLLM 健康。
+  完整组合见[部署指南](../../docs/container-deployment.md#compose-configuration)。
+- 昇腾可叠加 `compose.replicas.ascend.yaml` 启用两 worker，再叠加
+  `compose.replicas4.ascend.yaml` 扩展到四 worker。Overlay 将 `paddleocr-vl-api` 替换为
   Nginx，Nginx 等待所有 Pipeline worker 健康，再为请求做 `least_conn` 分发。各 worker 共享
   Pipeline 设备配置与一个 vLLM 服务。网关沿用原服务名和协议。
-- 选择 `CONTRACTLENS_PIPELINE_MODE=colocated` 时，四个 Pipeline worker 分别挂载四张 NPU，
-  各卡同时运行共享 vLLM API Server 的一个 DP rank；`scripts/docker.sh` 会校验四卡配置并
-  强制导出 `VLM_DATA_PARALLEL_SIZE=4`、`VLM_DATA_PARALLEL_BACKEND=mp` 及升序排列的
-  `VLM_NPU_IDS`。Nginx 按上游 HTTP 请求分流，请求可包含单页、分段或整份 PDF。vLLM 按版面块
-  在 rank 间分流。设备节点与 CANN 可见编号由启动参数映射。
-- Ascend 的启动、设备映射、并发容量和真实解析仍需目标主机验证。见
-  [推理验证清单](../../paddleocr-server/.harness/checklists/verification.md)。
+- 两种共卡拓扑复用四 worker 的 Nginx 代理，每张卡同时运行一个 Pipeline worker 和一个
+  vLLM rank。`CONTRACTLENS_COLOCATED_DEVICE_{1..4}` 设定四张物理卡。昇腾另外配置各个
+  worker 的 CANN 可见编号及按数值升序排列的 vLLM 可见编号。Nginx 按 HTTP 请求分流，
+  共享 vLLM 服务在四个 rank 之间分发版面块任务。
+- 实机验收核对全部服务健康、设备映射、峰值显存/HBM、并发容量和真实解析。见
+  [推理验证清单](../../paddleocr-server/.harness/checklists/verification.md)及
+  [远端实测记录](../operations/remote-state.md)。
 
 正文回退、普通元素/印章坐标和印章绑定等稳定行为只在 [`invariants.md`](invariants.md)
 定义，本页不复制规则细节。
@@ -110,6 +106,6 @@ Compose 网络内使用。Pipeline 和 vLLM 容器将 `./paddleocr-server` 只�
 | 最终 JSON 类型和字段 | `src/pdf_parser/models.py` | 归一化、服务测试与 `tests/test_harness.py` |
 | 用户可见领域异常 | `src/pdf_parser/errors.py` | 最接近异常来源的测试 |
 | PaddleX Pipeline、vLLM、CUDA/Ascend 设备与推理镜像配置 | `paddleocr-server/` | 推理模块静态检查与目标硬件验证 |
-| 网关与推理模块的共同生命周期 | `compose.yaml`、`compose.ascend.yaml`、`compose.replicas*.ascend.yaml`、`compose.colocated.ascend.yaml`、`scripts/docker.sh` | `tests/test_container_config.py`、`tests/test_ascend_replicas.py` |
+| 网关与推理模块的共同生命周期 | `compose.cuda.yaml`、`compose.ascend.yaml`、`compose.pipeline.yaml`、`compose.replicas*.ascend.yaml`、`compose.colocated.*.yaml` | `tests/test_container_config.py`、`tests/test_ascend_replicas.py` |
 
 稳定行为只在 [`invariants.md`](invariants.md) 定义。具体远端配置不是架构事实，见 [`../operations/remote-state.md`](../operations/remote-state.md)。

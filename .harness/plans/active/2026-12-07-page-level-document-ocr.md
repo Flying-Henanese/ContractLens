@@ -13,7 +13,7 @@ scope:
   - uv.lock
   - Dockerfile
   - Dockerfile.ascend
-  - compose.yaml
+  - compose.cuda.yaml
   - compose.ascend.yaml
   - .env.template
   - .env.ascend.template
@@ -46,7 +46,7 @@ blocked_by: []
 - **47 页真实样本核验现状**：第 5、9、13、16、18 页均未产出完整证件子图；第 5、9、13、16、18 页开启 `useOcrForImageBlock=true` 后，所有 `image` 块均未出现证件标签（且含 `<div><img .../></div>` HTML 包装，第 18 页耗时升至 15.66 秒）。第 9 页用 `useLayoutDetection=false`、`promptLabel="ocr"` 调用 T4 PaddleX 后，整页文本中的号码与独立读数一致；第 16 页普通正文已读对号码（首版接受其命中后仍补跑一次的成本）。目前仅第 9、16 页完成过整页 OCR 实测（单页版面解析约 2.4–2.6 秒，整页 OCR 约 18–20 秒），**第 5、13、18 页及典型证书页尚未实测整页 OCR 效果与耗时**。 [T4 逐阶段诊断](../archive/2026-12-07-t4-id-card-stage-diagnosis.md)
 - **串行队列与补跑通道权衡**：T4 `paddleocr-vl-api` 启用 `SERVING_SERIAL_PIPELINE_CALLS = True`（单线程 FIFO 队列），命中页回打 `/layout-parsing` 会与常规解析竞争同一队列导致队头阻塞；直连同栈 `paddleocr-vlm-server:8118` 可利用 vLLM 多卡 DP 与 Continuous Batching，但会跳过 `DocPreprocessor`（方向纠正与 UVDoc 展平）。因此在第一阶段通过同一样本的 A/B 实测再决定最终补跑通道。 [证件子图增强实测](../archive/2026-11-30-id-card-ocr-enhancement.md)
 - **页级分类能力待测**：页级 `d3-flash` 的召回、误报、输入分辨率和并发尚待实测，子图分类的 `336px` 缩略图尺寸与阈值不能直接复用。
-- **PDF 渲染依赖与双平台镜像约束**：当前 `pyproject.toml` 仅包含 `pypdf` 和 `pillow`，没有 PDF 光栅化渲染库；`Dockerfile`（Linux `amd64`）与 `Dockerfile.ascend`（兼容 `amd64`/`arm64`）均未安装系统渲染依赖。新增渲染库需验证清华 PyPI 源在 `amd64`/`arm64` 的 wheel 可用性及只读容器 `read_only: true` 兼容性；因 `uv.lock` 将变更，部署 T4 时必须执行 `bash scripts/docker.sh build` 重建网关镜像。
+- **PDF 渲染依赖与双平台镜像约束**：当前 `pyproject.toml` 仅包含 `pypdf` 和 `pillow`，没有 PDF 光栅化渲染库；`Dockerfile`（Linux `amd64`）与 `Dockerfile.ascend`（兼容 `amd64`/`arm64`）均未安装系统渲染依赖。新增渲染库需验证清华 PyPI 源在 `amd64`/`arm64` 的 wheel 可用性及只读容器 `read_only: true` 兼容性；因 `uv.lock` 将变更，部署 T4 时必须执行 `docker compose build --pull` 重建网关镜像。
 
 `supersedes` 中列出的条款描述当前运行边界。未来实施时，需把完整原页送 `systemone` 分类、命中页经已定案的整页 OCR 通道补跑，以及 `PageResult` 新增平级字段写入规范。常规 PDF 和图像解析仍由 PaddleX Pipeline 承担。仓库模型、推理镜像、设备拓扑和 Pipeline 配置沿用当前部署。 [稳定不变量](../../architecture/invariants.md)
 
@@ -69,7 +69,7 @@ blocked_by: []
 
 1. **确认页级分类能力与通道 A/B 实测定案。** 查验 `systemone` 多标签响应协议与整页分类渲染尺寸；用合成样本及 47 页真实样本的第 5、9、13、16、18 页、典型证书页与普通页执行**通道 A（PaddleX 整页 OCR）vs 通道 B（直连 vLLM `8118`）** A/B 对照，记录分辨率、标签命中、误报、方向/展平影响、偶发 HTML 标签、单页/整份耗时及队列等待，据此确定最终补跑通道、标签枚举、阈值和整份耗时验收红线（SLO）；完成 `amd64`/`arm64` PDF 渲染库选型验证。
 2. **实现依赖、两路编排与页级平级输出。** 新增 PDF 渲染依赖（更新 `pyproject.toml`/`uv.lock` 及按需调整 `Dockerfile`/`Dockerfile.ascend`），同步 CUDA/Ascend Compose、`.env*.template` 与 `tests/test_container_config.py`。实现输入层渲染/按需抽页/图像转码与客户端层分类/补跑/重试耗时统计；先在逐页 HTTP 入口验证正常路径、合法空白文本告警返回、双向取消、失败传播与双开关并行叠加，再接入整份、分段和图像入口。落实 `PageResult` 平级新字段、关闭态原样序列化、`validate_result.py` 及 API/架构文档更新（不改 CLI）。
-3. **完成 T4 端到端验收。** 依部署工作流完成本地门槛、远端预检，**执行 `bash scripts/docker.sh build` 重建网关镜像**并更新整套容器；用同一 HTTP 入口对照开关关闭、仅开页级开关与双开关并行叠加结果，核对识别收益、补跑次数、重试次数、空白文本处理与整份耗时（对照阶段 1 SLO），更新 `.harness/operations/remote-state.md` 与 `.harness/workflows/remote-validation.md`。 [T4 部署与烟测](../../workflows/remote-deploy-and-smoke.md)
+3. **完成 T4 端到端验收。** 依部署工作流完成本地门槛、远端预检，**执行 `docker compose build --pull` 重建网关镜像**并更新整套容器；用同一 HTTP 入口对照开关关闭、仅开页级开关与双开关并行叠加结果，核对识别收益、补跑次数、重试次数、空白文本处理与整份耗时（对照阶段 1 SLO），更新 `.harness/operations/remote-state.md` 与 `.harness/workflows/remote-validation.md`。 [T4 部署与烟测](../../workflows/remote-deploy-and-smoke.md)
 
 ### 第二阶段：证件文本分段与元素分类
 

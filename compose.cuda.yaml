@@ -134,31 +134,13 @@ services:
       start_period: ${STARTUP_TIMEOUT:-900}s
 
   paddleocr-vl-api:
-    image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${API_IMAGE_TAG:-paddleocr3.8-nvidia-gpu}
-    user: root
-    init: true
-    depends_on:
-      paddleocr-vlm-server:
-        condition: service_healthy
+    extends:
+      file: compose.pipeline.yaml
+      service: cuda-pipeline
     environment:
       CUDA_VISIBLE_DEVICES: ${PIPELINE_GPU_ID:-4}
-    command:
-      - paddlex
-      - --serve
-      - --pipeline
-      - /opt/paddleocr-server/PaddleOCR-VL-1.8.yaml
-      - --device
-      - gpu:0
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
     ports:
       - "${API_PORT:-8880}:8080"
-    volumes:
-      - ./paddleocr-server:/opt/paddleocr-server:ro
-      - ${PADDLEX_CACHE_DIR:-/home/mineru_dev/.paddlex}:/home/paddleocr/.paddlex
-    shm_size: 64gb
     deploy:
       resources:
         reservations:
@@ -166,10 +148,3 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 120s

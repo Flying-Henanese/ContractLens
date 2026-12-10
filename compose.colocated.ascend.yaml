@@ -1,34 +1,44 @@
-# Applied after both Ascend replica overlays by scripts/docker.sh.
+# Applied after compose.ascend.yaml and both Ascend replica overlays.
 services:
   pipeline-1:
     environment:
-      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_1:?Use scripts/docker.sh in colocated mode}
+      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_1:?Set CONTRACTLENS_COLOCATED_WORKER_RT_1 in .env}
     devices: !override
-      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_1:?Use scripts/docker.sh in colocated mode}
+      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_1:?Set CONTRACTLENS_COLOCATED_DEVICE_1 in .env}
       - /dev/davinci_manager
       - /dev/devmm_svm
       - /dev/hisi_hdc
   pipeline-2:
     environment:
-      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_2:?Use scripts/docker.sh in colocated mode}
+      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_2:?Set CONTRACTLENS_COLOCATED_WORKER_RT_2 in .env}
     devices: !override
-      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_2:?Use scripts/docker.sh in colocated mode}
+      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_2:?Set CONTRACTLENS_COLOCATED_DEVICE_2 in .env}
       - /dev/davinci_manager
       - /dev/devmm_svm
       - /dev/hisi_hdc
   pipeline-3:
     environment:
-      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_3:?Use scripts/docker.sh in colocated mode}
+      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_3:?Set CONTRACTLENS_COLOCATED_WORKER_RT_3 in .env}
     devices: !override
-      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_3:?Use scripts/docker.sh in colocated mode}
+      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_3:?Set CONTRACTLENS_COLOCATED_DEVICE_3 in .env}
       - /dev/davinci_manager
       - /dev/devmm_svm
       - /dev/hisi_hdc
   pipeline-4:
     environment:
-      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_4:?Use scripts/docker.sh in colocated mode}
+      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_WORKER_RT_4:?Set CONTRACTLENS_COLOCATED_WORKER_RT_4 in .env}
     devices: !override
-      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_4:?Use scripts/docker.sh in colocated mode}
+      - /dev/davinci${CONTRACTLENS_COLOCATED_DEVICE_4:?Set CONTRACTLENS_COLOCATED_DEVICE_4 in .env}
       - /dev/davinci_manager
       - /dev/devmm_svm
       - /dev/hisi_hdc
+  paddleocr-vlm-server:
+    environment:
+      ASCEND_RT_VISIBLE_DEVICES: ${CONTRACTLENS_COLOCATED_VLM_RT_IDS:?Set CONTRACTLENS_COLOCATED_VLM_RT_IDS in .env}
+    command:
+      - --data-parallel-size
+      - "4"
+      - --data-parallel-backend
+      - mp
+      - --gpu-memory-utilization
+      - ${COLOCATED_VLM_GPU_MEMORY_UTILIZATION:-0.3}

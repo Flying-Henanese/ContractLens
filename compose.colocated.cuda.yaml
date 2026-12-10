@@ -1,0 +1,66 @@
+# COMPOSE_FILE=compose.cuda.yaml:compose.colocated.cuda.yaml
+x-pipeline: &pipeline
+  extends:
+    file: compose.pipeline.yaml
+    service: cuda-pipeline
+  environment:
+    # The host GPU reserved by this worker is visible as GPU 0.
+    CUDA_VISIBLE_DEVICES: "0"
+
+x-gpu: &gpu
+  driver: nvidia
+  capabilities: [gpu]
+
+services:
+  paddleocr-vl-api: !override
+    extends:
+      file: compose.pipeline.yaml
+      service: pipeline-proxy-4
+  pipeline-1:
+    <<: *pipeline
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - <<: *gpu
+              device_ids: ["${CONTRACTLENS_COLOCATED_DEVICE_1:?Set CONTRACTLENS_COLOCATED_DEVICE_1 in .env}"]
+  pipeline-2:
+    <<: *pipeline
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - <<: *gpu
+              device_ids: ["${CONTRACTLENS_COLOCATED_DEVICE_2:?Set CONTRACTLENS_COLOCATED_DEVICE_2 in .env}"]
+  pipeline-3:
+    <<: *pipeline
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - <<: *gpu
+              device_ids: ["${CONTRACTLENS_COLOCATED_DEVICE_3:?Set CONTRACTLENS_COLOCATED_DEVICE_3 in .env}"]
+  pipeline-4:
+    <<: *pipeline
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - <<: *gpu
+              device_ids: ["${CONTRACTLENS_COLOCATED_DEVICE_4:?Set CONTRACTLENS_COLOCATED_DEVICE_4 in .env}"]
+  paddleocr-vlm-server:
+    environment:
+      CUDA_VISIBLE_DEVICES: "0,1,2,3"
+      VLM_DATA_PARALLEL_SIZE: "4"
+      VLM_DATA_PARALLEL_BACKEND: mp
+      VLM_GPU_MEMORY_UTILIZATION: ${COLOCATED_VLM_GPU_MEMORY_UTILIZATION:-0.35}
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - <<: *gpu
+              device_ids:
+                - "${CONTRACTLENS_COLOCATED_DEVICE_1:?Set CONTRACTLENS_COLOCATED_DEVICE_1 in .env}"
+                - "${CONTRACTLENS_COLOCATED_DEVICE_2:?Set CONTRACTLENS_COLOCATED_DEVICE_2 in .env}"
+                - "${CONTRACTLENS_COLOCATED_DEVICE_3:?Set CONTRACTLENS_COLOCATED_DEVICE_3 in .env}"
+                - "${CONTRACTLENS_COLOCATED_DEVICE_4:?Set CONTRACTLENS_COLOCATED_DEVICE_4 in .env}"

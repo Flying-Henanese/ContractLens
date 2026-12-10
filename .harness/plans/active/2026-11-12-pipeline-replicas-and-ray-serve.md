@@ -53,7 +53,7 @@ api（业务网关）
        -> pipeline-N（按实验增加）            --+       -> DP0 / DP1 / DP2 / DP3
 ```
 
-- 在已确认的开发分支中实现。在 `paddleocr-server/` 保存 Nginx 配置，根 Compose 新增 Nginx 服务并声明两个 Pipeline 服务，调整 `scripts/docker.sh` 以支持一套生命周期；不向业务网关添加实例选择逻辑，不引入 Swarm，也不依赖 Docker DNS 实现请求级负载均衡。
+- 在已确认的开发分支中实现。在 `paddleocr-server/` 保存 Nginx 配置，根 Compose 新增 Nginx 服务并声明两个 Pipeline 服务，作为同一套生命周期管理；不向业务网关添加实例选择逻辑，不引入 Swarm，也不依赖 Docker DNS 实现请求级负载均衡。
 - 第一轮固定两个 Pipeline 容器；保留内部串行保护，不让线程并发共享同一 Pipeline 对象。A 组使用 Nginx + 一个 worker，B/C 组使用相同 Nginx + 两个 worker，避免把新增代理的影响与副本收益混淆。可额外记录旧直连部署作为诊断参考，不代替主对照。
 - Nginx upstream 明确列出内部 worker 服务名，采用 `least_conn`；每个完整页面请求交给一个 worker，响应从同一请求链返回。透传 `/layout-parsing` 的路径、请求体、响应状态和 PaddleX JSON，不修改坐标或业务契约。
 - `least_conn` 只按连接数估计负载，不知道 Pipeline 内部队列、页面复杂度或真实空闲状态；不承诺严格一 worker 一请求、最优排队或绝对均匀分配。暂不自研“空闲 worker”调度器。
@@ -125,7 +125,7 @@ api -> paddleocr-vl-api:8080（PaddleX 兼容接口 / Ray Serve）
 - 提供 `/layout-parsing` 及现有健康接口的兼容适配，保留请求字段、成功与错误结构；不将原始 Pipeline Python 对象直接当作现有 HTTP 响应返回。
 - 所有 replica 共享同一个 vLLM server_url，先采用阶段一选出的固定副本数和每实例子图并发。Serve 不会自动把独立页面合成高效模型批次，本阶段不顺便改变输入粒度或引入自定义跨页 batch。
 - 限制页面在途数与排队长度。超时、取消、actor 重启时保留请求关联，不承诺 exactly-once，也不把重试造成的重复计算当成吞吐收益。
-- 网关仍通过稳定的 PaddleX HTTP 边界调用；Serve 启动、停止、健康检查、持久化配置纳入根 Compose 和 `scripts/docker.sh`，不依赖宿主机临时后台进程。
+- 网关仍通过稳定的 PaddleX HTTP 边界调用。Serve 启动、停止、健康检查和持久化配置纳入根 Compose。
 - 保留阶段一 Nginx 部署模式作为切换选项；固定副本试验中由 Serve 接管 Pipeline 路由，不无理由叠加两套分发。将 Ray 相关依赖留在推理模块，不引入网关 Python 环境。
 
 ### 2.3 验证托管价值，再评估扩缩容
@@ -139,7 +139,7 @@ api -> paddleocr-vl-api:8080（PaddleX 兼容接口 / Ray Serve）
 ## 验证、交付与证据位置
 
 - 修改前后运行最近的协议/容器配置测试，交付前按 [本地交付门槛](../../workflows/change.md#验证和交付) 逐项执行 harness lint、Ruff format/check、离线 pytest；不能仅跑文档 lint 就声称实现验证通过。
-- 本地检查通过后按远端工作流部署：远端干净、分支确认、`git pull --ff-only`，验证 Compose，再用 `scripts/docker.sh` 更新整套服务。只在镜像输入变化时构建；Ray 新依赖涉及镜像输入，应构建明确版本的推理镜像。
+- 本地检查通过后按[远端工作流](../../workflows/remote-deploy-and-smoke.md)部署。确认远端干净及分支，快进同步，再校验 Compose 并更新整套服务。Ray 新依赖涉及镜像输入，应构建明确版本的推理镜像。
 - 各阶段都验证网关与 PaddleX 健康端点及真实单页 smoke。真实响应仅写 `output/smoke/`，临时 PDF 放 `tmp/pdfs/`，禁止输出 Base64、完整响应或敏感正文到日志。
 - 原始逐页结果、计时和采样放 `output/smoke/<run-id>/`；可提交的脱敏结论放 `.harness/reports/benchmarks/`，列出分支/SHA、配置、版本、样本 hash、失败与未知项。
 - 已有本地参考证据目录：`output/smoke/book_dp4_c8_20261112/`（中断试跑）、`output/smoke/profile_20261112_181443/`（采样）。它们被 Git 忽略，不保证公司机器存在；本计划正文已保留关键结论，实施时需重新采集基准。

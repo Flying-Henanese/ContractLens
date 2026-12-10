@@ -1,4 +1,4 @@
-# Opt-in Ascend overlay. Workers share the existing Pipeline NPU; validate capacity on hardware.
+# Applied after compose.ascend.yaml. Workers share one Pipeline NPU unless the colocated overlay is applied.
 x-pipeline: &pipeline
   image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:${ASCEND_API_IMAGE_TAG:-paddleocr3.8-huawei-npu}
   user: root
@@ -40,29 +40,9 @@ x-pipeline: &pipeline
 
 services:
   paddleocr-vl-api: !override
-    image: ${PIPELINE_PROXY_IMAGE:-nginx:1.29.7-alpine}
-    init: true
-    restart: unless-stopped
-    environment:
-      PIPELINE_2_STATE: ""
-      PIPELINE_EXTRA_UPSTREAMS: ""
-      NGINX_ENVSUBST_FILTER: ^PIPELINE_(2_STATE|EXTRA_UPSTREAMS)$
-    ports:
-      - "${API_PORT:-8880}:8080"
-    volumes:
-      - ./paddleocr-server/nginx/replicas.conf.template:/etc/nginx/templates/default.conf.template:ro
-    tmpfs:
-      - /var/cache/nginx:size=64m,mode=1777
-    depends_on:
-      pipeline-1:
-        condition: service_healthy
-      pipeline-2:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    extends:
+      file: compose.pipeline.yaml
+      service: pipeline-proxy
   pipeline-1:
     <<: *pipeline
   pipeline-2:

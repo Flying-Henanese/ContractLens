@@ -7,25 +7,26 @@ ContractLens monorepo. It owns PaddleX Pipeline, vLLM, CUDA/Ascend device and
 model configuration; it does not own the public document API or the production
 deployment lifecycle.
 
-For ContractLens production, the only supported lifecycle entry is the repository
-root:
+For ContractLens production, set `COMPOSE_FILE` in the repository root `.env`
+and operate the stack from that directory.
 
 ```bash
-CONTRACTLENS_PLATFORM={cuda|ascend} bash scripts/docker.sh <config|build|up|ps|logs|restart|down>
+docker compose config --quiet
+docker compose up -d --remove-orphans
+docker compose ps
 ```
 
-The default root Compose topology runs three services:
+The root `single` topology runs three services:
 
 ```text
 api -> paddleocr-vl-api -> paddleocr-vlm-server
 ```
 
-Ascend `replicas` mode runs Nginx as `paddleocr-vl-api` and adds two or four
-Pipeline workers sharing one NPU; Ascend `colocated` mode (the default in
-`../.env.ascend.template`) runs four Pipeline workers paired 1:1 with four vLLM
-DP ranks across four NPUs. `scripts/docker.sh` resolves `CONTRACTLENS_PLATFORM`
-and Ascend topology settings from `../.env` or `../.env.ascend` (when not overridden
-by non-empty shell env vars) and passes `--remove-orphans` on `up` and `down`.
+Both root environment templates select `colocated`, which runs four Pipeline
+workers behind Nginx and places one worker and one vLLM DP rank on each card.
+Ascend `replicas` runs two or four Pipeline workers sharing one NPU. See the
+[root deployment guide](../docs/container-deployment.md#compose-configuration)
+for file combinations and topology switches.
 
 The local `compose.yaml` and `start_vl.sh` remain imported CUDA inference-only
 references. They may help inspect the original hardware configuration, but must not
@@ -49,17 +50,16 @@ multiple data-parallel model ranks. The optional Ascend Nginx topology uses the 
 vLLM service. Further proxy, Ray Serve, or VLM addressing changes require explicit
 user direction.
 
-- Keep Pipeline and VLM physical assignments separate in the default and replica
-  topologies. The Ascend `colocated` mode pairs a Pipeline worker and a vLLM
-  DP rank per physical NPU and retains a single vLLM API Server.
+- Keep Pipeline and VLM physical assignments separate in the single Pipeline and
+  ordinary replica topologies. Colocated mode pairs a Pipeline worker and a vLLM
+  DP rank per physical card and retains a single vLLM API Server.
 - The number of `VLM_GPU_IDS` or `VLM_NPU_IDS` must equal
   `VLM_DATA_PARALLEL_SIZE`. CUDA checks this at container startup in
   `docker/vlm-entrypoint.sh`. Root Ascend starts `vllm serve` directly from
-  `../compose.ascend.yaml` without a container entrypoint check: verify `VLM_NPU_IDS`
-  and `VLM_DATA_PARALLEL_SIZE` before launch in `single`/`replicas` mode; in
-  `colocated` mode, `scripts/docker.sh` validates the 4-NPU ID lists and exports
-  `VLM_DATA_PARALLEL_SIZE=4`, `VLM_DATA_PARALLEL_BACKEND=mp`, and ascending
-  `VLM_NPU_IDS`.
+  `../compose.ascend.yaml` without a container entrypoint check. Verify `VLM_NPU_IDS`
+  and `VLM_DATA_PARALLEL_SIZE` before launching split placement. With the Ascend colocated
+  overlay, specify four distinct physical cards and set `CONTRACTLENS_COLOCATED_VLM_RT_IDS`
+  to the four distinct CANN IDs in ascending numerical order. The overlay uses DP4 with `mp`.
 - Do not change model versions, image tags, inference dependencies, NCCL settings,
   Ascend driver mounts, `privileged`, shared memory, or model caches without explicit
   user direction and target-hardware evidence.
@@ -71,11 +71,11 @@ user direction.
 
 ## Key files
 
-- `../compose.yaml`, `../compose.ascend.yaml`: supported CUDA/Ascend production
+- `../compose.cuda.yaml`, `../compose.ascend.yaml`: supported CUDA/Ascend production
   orchestration (`../compose.ascend.yaml` passes `vllm serve` CLI flags directly).
-- `../compose.replicas.ascend.yaml`, `../compose.replicas4.ascend.yaml`,
-  `../compose.colocated.ascend.yaml`: Ascend multi-worker and 4-NPU colocated
-  Compose overlays.
+- `../compose.replicas.ascend.yaml`, `../compose.replicas4.ascend.yaml` and
+  `../compose.colocated.*.yaml`: multi-worker and four-card colocated overlays.
+  `../compose.pipeline.yaml` supplies the shared proxy definition.
 - `../.env.template`, `../.env.ascend.template`: supported deployment templates.
 - `docker/vlm-entrypoint.sh`: CUDA VLM startup validation and temporary config
   generation from `vllm_config.yaml`.
@@ -97,14 +97,13 @@ scripts use Bash with `set -Eeuo pipefail`; quote paths and variables.
 For an Ascend-related change, first validate the root topology:
 
 ```bash
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
-bash -n scripts/docker.sh
+docker compose --env-file .env.ascend.template config --quiet
 bash -n paddleocr-server/docker/pipeline-replicas-entrypoint-ascend.sh
 git diff --check
 ```
 
 On an approved Ascend host, first check NPU availability, driver mounts, images and
-ports; then use the root lifecycle helper to start and inspect every selected service.
+ports. Use root `docker compose` to start and inspect every selected service.
 Confirm gateway `/openapi.json`, PaddleX `/health`, VLM `/v1/models`, and a real
 parse before claiming Ascend support. Do not report unavailable hardware as a
 configuration failure.

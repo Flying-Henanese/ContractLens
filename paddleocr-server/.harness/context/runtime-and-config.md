@@ -3,9 +3,9 @@
 ## Scope and authority
 
 This directory documents the imported inference module. ContractLens production
-configuration is authoritative at the repository root: `compose.yaml`,
-`compose.ascend.yaml`, `.env.template`, `.env.ascend.template`, and
-`scripts/docker.sh`. The local `compose.yaml` is a historical CUDA
+configuration is authoritative at the repository root in `compose.cuda.yaml`,
+`compose.ascend.yaml`, their overlays, `.env.template`, and `.env.ascend.template`.
+The local `compose.yaml` is a historical CUDA
 inference-only reference and is not a deployment entry point.
 
 ## Supported production environments
@@ -13,8 +13,13 @@ inference-only reference and is not a deployment entry point.
 ### CUDA
 
 - Linux, Docker Compose, NVIDIA drivers and NVIDIA Container Toolkit.
-- The root CUDA Compose defaults to Pipeline GPU `4` and VLM GPUs `5,6`
-  (DP `2`). `docker/vlm-entrypoint.sh` checks the visible-device count and generates
+- `.env.template` selects `colocated` and supplies example host indices `0,1,2,3`.
+  Each PaddleX worker gets one GPU specified by `CONTRACTLENS_COLOCATED_DEVICE_{1..4}`
+  and addresses it as `gpu:0`. The shared vLLM service reserves the four host GPUs
+  and sees them as `0,1,2,3`, with DP4 and the `mp` backend.
+  `COLOCATED_VLM_GPU_MEMORY_UTILIZATION` sets the per-rank CUDA memory budget.
+- CUDA `single` defaults to Pipeline GPU `4` and VLM GPUs `5,6` (DP `2`).
+  `docker/vlm-entrypoint.sh` checks the visible-device count and generates
   a temporary configuration from `vllm_config.yaml` for `paddleocr genai_server`.
 
 ### Huawei Ascend
@@ -36,32 +41,20 @@ inference-only reference and is not a deployment entry point.
   replicas. Changing `PIPELINE_NPU_ID` changes the worker mount only.
 - `colocated` mode uses four replica workers with a separate physical NPU per
   worker and uses those same cards for one vLLM API Server with DP4.
-  `scripts/docker.sh` validates the 4-NPU ID lists, exports
-  per-worker device/runtime variables, forces `VLM_DATA_PARALLEL_SIZE=4` and
-  `VLM_DATA_PARALLEL_BACKEND=mp`, and sorts `VLM_NPU_IDS` in ascending numeric
-  order for CANN.
+  The overlay uses `mp` and takes the per-rank HBM budget from
+  `COLOCATED_VLM_GPU_MEMORY_UTILIZATION`. Set each worker's physical and runtime
+  IDs and supply four distinct CANN IDs in ascending numerical order in
+  `CONTRACTLENS_COLOCATED_VLM_RT_IDS`.
 
 ## Configuration layering
 
-`scripts/docker.sh` selects the platform and environment file in this order.
-
-| Shell settings | Selected file | Platform |
-| --- | --- | --- |
-| Non-empty `CONTRACTLENS_ENV_FILE` | The specified file | Non-empty shell `CONTRACTLENS_PLATFORM`, then the selected file's value, then `cuda` |
-| `CONTRACTLENS_PLATFORM=ascend` without an explicit file | `.env.ascend` when present, otherwise `.env` if it declares `ascend`, otherwise the `.env.ascend` path | `ascend` |
-| `CONTRACTLENS_PLATFORM=cuda` without an explicit file | `.env` | `cuda` |
-| Neither setting | `.env`, or `.env.ascend` if `.env` is absent and `.env.ascend` declares a platform. If neither supplies a platform, the script uses the `.env` path. | The file's non-empty platform value, or `cuda` |
-
-1. The root `.env.template` and `.env.ascend.template` supply deployment
-   parameters. For Ascend topology settings, including the mode, worker count,
-   and colocated device lists, non-empty shell values take priority over literal
-   values in the selected file. If both sources omit the mode or supply an empty
-   value, the script selects `single`. The Ascend template declares `ascend` and
-   `colocated` and can be selected with `CONTRACTLENS_ENV_FILE`, copied to `.env`,
-   or copied to `.env.ascend` on a host without `.env`.
+1. Use the root `.env` to set `COMPOSE_FILE` and deployment parameters. Both
+   templates select four-card colocation and can be previewed with `--env-file`.
+   Exported shell values take precedence over file values. For the complete file
+   combinations, see the [root deployment guide](../../../docs/container-deployment.md#compose-configuration).
 2. Root Compose manages the gateway, Pipeline, and VLM in one lifecycle. The
    gateway calls `http://paddleocr-vl-api:8080`; this service runs Nginx when
-   Ascend `replicas` or `colocated` mode is selected.
+   `colocated` or Ascend `replicas` mode is selected.
 3. Root Compose mounts this directory read-only at `/opt/paddleocr-server` in
    the inference containers. PaddleX reads its Pipeline YAML there, and the CUDA
    VLM entrypoint reads its configuration template there.
@@ -69,21 +62,20 @@ inference-only reference and is not a deployment entry point.
    `http://paddleocr-vlm-server:8118/v1`.
 
 `VLM_NPU_IDS` or `VLM_GPU_IDS` must contain exactly
-`VLM_DATA_PARALLEL_SIZE` devices. Assign Pipeline and VLM to separate physical devices
-on CUDA and in Ascend `single` and `replicas` modes. For those Ascend modes, verify the
-full device mapping and DP count before starting vLLM. In colocated mode the lifecycle script
-checks that each list has four IDs. The physical mount IDs and the shared vLLM runtime
-IDs must each be distinct. Pipeline runtime IDs can repeat across isolated workers,
-for example `0,0,0,0`. Verify the physical correspondence on the host.
+`VLM_DATA_PARALLEL_SIZE` devices in split modes. Assign Pipeline and vLLM to separate
+physical devices in `single` and Ascend `replicas` modes. Colocated placement uses
+four distinct physical IDs. Ascend also requires four
+distinct shared vLLM runtime IDs. Per-worker runtime IDs can repeat across isolated
+containers, for example `0,0,0,0`. Verify the physical correspondence on the host.
 
 ## Operational entry
 
 From the repository root:
 
 ```bash
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh config
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh up
-CONTRACTLENS_PLATFORM=ascend bash scripts/docker.sh ps
+docker compose config --quiet
+docker compose up -d --remove-orphans
+docker compose ps
 ```
 
 Build only when the gateway image inputs (`pyproject.toml`, `uv.lock`, Dockerfile,
@@ -94,7 +86,6 @@ they do not require an image rebuild.
 ## Verification limit
 
 Static Compose parsing does not prove image availability, NPU drivers, mounted-device
-compatibility, entrypoint execution, health checks, or parsing behavior. CUDA has a
-recorded root-stack smoke result; Ascend does not yet. Record image digest, device
-state, health endpoints, and a real parse result before claiming current Ascend
-support.
+compatibility, entrypoint execution, health checks, or parsing behavior. Record image
+digests, device state, health endpoints, and a real parse result on each target platform.
+See [remote observations](../../../.harness/operations/remote-state.md) for completed checks.

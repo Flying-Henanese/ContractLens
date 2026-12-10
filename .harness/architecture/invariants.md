@@ -6,9 +6,8 @@
 
 1. `src/pdf_parser/` 与 `paddleocr-server/` 是同一仓库中的两个逻辑模块，不再作为两个独立项目
    分别部署；它们仍保留各自的运行时依赖、模型/硬件配置和职责边界。
-2. 根目录 `compose.yaml` 或 `compose.ascend.yaml` 必须将 `api`、`paddleocr-vl-api` 和
-   `paddleocr-vlm-server` 作为一套生命周期管理；`scripts/docker.sh` 是该整套服务唯一受支持的
-   生命周期入口。
+2. 从仓库根目录通过 `.env` 的 `COMPOSE_FILE` 选择拓扑，由原生 `docker compose` 管理
+   `api`、`paddleocr-vl-api`、`paddleocr-vlm-server` 及所选 worker 的共同生命周期。
 3. 统一 Compose 中，首轮解析使用 `http://paddleocr-vl-api:8080`。独立运行网关时通过
    `PDF_PARSER_ENDPOINT` 指定 PaddleX 地址。证件增强启用后，候选子图筛查使用配置的 systemone，
    命中后的 OCR 在 Compose 中使用 `http://paddleocr-vlm-server:8118`，独立运行时使用配置的

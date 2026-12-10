@@ -53,7 +53,7 @@ blocked_by: []
 
 ### 前期实测证据（2026-11-30，已脱敏）
 
-1. **PaddleX Worker 串行阻塞事实**：检查 T4 `contractlens-paddleocr-vl-api-1` 内部 `paddlex.inference.serving.basic_serving._app.PipelineWrapper` 源码与运行期标志，确认 `SERVING_SERIAL_PIPELINE_CALLS = True`（每个 PaddleX worker 使用单线程 FIFO `Queue()` 串行执行 `/layout-parsing`）。若在后处理阶段回打 PaddleX `/layout-parsing`，高并发下会被其他多页 PDF 队头阻塞 10–30+ 秒；直连同栈 `paddleocr-vlm-server:8118` 可利用 vLLM Continuous Batching 与多卡 DP 并发槽位避免队头阻塞，且 CUDA（[compose.yaml](../../../compose.yaml)）与 Ascend（[compose.ascend.yaml](../../../compose.ascend.yaml)）内网均原生可达 `http://paddleocr-vlm-server:8118`。
+1. **PaddleX Worker 串行阻塞事实**：检查 T4 `contractlens-paddleocr-vl-api-1` 内部 `paddlex.inference.serving.basic_serving._app.PipelineWrapper` 源码与运行期标志，确认 `SERVING_SERIAL_PIPELINE_CALLS = True`（每个 PaddleX worker 使用单线程 FIFO `Queue()` 串行执行 `/layout-parsing`）。若在后处理阶段回打 PaddleX `/layout-parsing`，高并发下会被其他多页 PDF 队头阻塞 10–30+ 秒；直连同栈 `paddleocr-vlm-server:8118` 可利用 vLLM Continuous Batching 与多卡 DP 并发槽位避免队头阻塞，且 CUDA（`compose.yaml`（当时的 CUDA 基础文件））与 Ascend（[compose.ascend.yaml](../../../compose.ascend.yaml)）内网均原生可达 `http://paddleocr-vlm-server:8118`。
 2. **PaddleX 子图分辨率与预处理特征**：PaddleX 读取 PDF 默认 `PDF_RENDER_SCALE = 2.0`（144 DPI），`CropByBoxes` 对版面检测出的 `image` 块做原分辨率 1:1 切片，仅在序列化到 `markdown.images` 时按 `DEFAULT_MAX_OUTPUT_IMG_SIZE = (2000, 2000)` 限制上限。合同页中的证件与插图子图常在 400–1200+ px 范围；因此发给 `systemone` 前需在内存按 `max(w, h) > 336` 等比缩放到 JPEG（1–3 ms/张），命中后的二次 OCR 则直接使用原分辨率子图字节以保证小字清晰度。
 3. **`PaddleOCR-VL-1.6-0.9B` vLLM 能力边界**：该模型为固定任务提示词专用 OCR VLM，会忽略自由 JSON 提取指令；由于业务不要求证件内部字段坐标，二次识别统一发送 `"OCR:"`（`temperature=0`，`max_completion_tokens=512`），防止复杂非证件图或异常图像触发超长循环输出。
 4. **`systemone`（`vllm-sr/d3-flash`）并发与批处理特征**：该服务仅暴露 `/v1/systemone`、`/v1/decisions`、`/pooling`、`/classify`（无 `/v1/chat/completions`，`output_tokens=0`）。压测显示把多张图塞进同一请求会引发 $O(N^2)$ Token 膨胀和跨图误判（8 图达 5,888 tokens、耗时 733 ms 且出现错判）；而单图并发请求（1 个 `choice` 问题）充分利用 Continuous Batching，在 `N=8` 达到满载拐点（8 张总计 243.8 ms、均摊 30.5 ms/张、吞吐 32.8 img/s、准确率 100%）。
@@ -185,7 +185,7 @@ blocked_by: []
 - **API 与 CLI（[api.py](../../../src/pdf_parser/api.py)、[cli.py](../../../src/pdf_parser/cli.py)）**：
   - `/api/v1/documents/parse`、`/api/v1/documents/parse-whole`、`/api/v1/documents/parse-split` 增加 Query 参数 `enable_id_card_ocr: Annotated[bool | None, Query(description="是否开启身份证与境外证件子图筛查及二次识别")] = None`。显式传值覆盖配置，省略时沿用 `Settings.id_card_enabled`。
   - CLI `pdf-parser parse` 增加 `--enable-id-card-ocr / --no-enable-id-card-ocr`，显式指定的命令行开关覆盖配置，省略时沿用 `Settings.id_card_enabled`。
-- **Compose 与环境模板（[compose.yaml](../../../compose.yaml)、[compose.ascend.yaml](../../../compose.ascend.yaml)、[.env.template](../../../.env.template)、[.env.ascend.template](../../../.env.ascend.template)）**：
+- **Compose 与环境模板（`compose.yaml`（当时的 CUDA 基础文件）、[compose.ascend.yaml](../../../compose.ascend.yaml)、[.env.template](../../../.env.template)、[.env.ascend.template](../../../.env.ascend.template)）**：
   - 在 CUDA 与 Ascend 两个根 Compose 的 `api` 服务中注入 `PDF_PARSER_VLM_ENDPOINT: http://paddleocr-vlm-server:8118`、`PDF_PARSER_VLM_MODEL: ${VLM_MODEL:-PaddleOCR-VL-1.6-0.9B}` 及可覆盖的 `PDF_PARSER_ID_CARD_*`、`PDF_PARSER_SYSTEMONE_*` 环境变量；
   - `api` 的 `depends_on` 保持依赖 `paddleocr-vl-api: condition: service_healthy`（`paddleocr-vl-api` 本身已强依赖 `paddleocr-vlm-server` healthy）。
 

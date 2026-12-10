@@ -29,11 +29,11 @@ uv sync
 ## 统一 Docker Compose 部署
 
 `paddleocr-server/` 是已导入的 PaddleOCR-VL 推理模块，保留其 CUDA、Ascend、Pipeline 和
-vLLM 配置。根目录 Compose 将下列三个进程作为同一个项目启动和停止：
+vLLM 配置。根目录 Compose 使用下列服务名管理整套推理栈：
 
 ```text
 api                       对外文档接口，默认端口 8888
-paddleocr-vl-api          PaddleX layout-parsing Pipeline，默认端口 8880
+paddleocr-vl-api          PaddleX layout-parsing 入口，共卡模式下为 Nginx 代理，默认端口 8880
 paddleocr-vlm-server      PaddleOCR-VL vLLM 后端，默认端口 8118（CUDA）
 ```
 
@@ -41,29 +41,23 @@ paddleocr-vlm-server      PaddleOCR-VL vLLM 后端，默认端口 8118（CUDA）
 `8080` 是 Pipeline 容器端口，不能替换为宿主机端口 `8880`。因此同一条命令会等待
 vLLM、Pipeline 和网关按依赖顺序启动，`down` 也会停止整套栈。
 
-复制环境模板后，请确认设备编号、模型缓存路径和镜像标签与目标服务器一致：
+从仓库根目录使用原生 `docker compose`。新部署将对应模板复制为 `.env`，由
+`COMPOSE_FILE` 选择拓扑。CUDA 和昇腾模板均启用四卡共卡，每张卡运行一个 PaddleX worker
+和一个 vLLM rank。设置四个互异的 `CONTRACTLENS_COLOCATED_DEVICE_1` 至
+`CONTRACTLENS_COLOCATED_DEVICE_4`，并核对模型、镜像、缓存路径和每卡显存预算。
 
 ```bash
 cp .env.template .env
-bash scripts/docker.sh config
-bash scripts/docker.sh up
-bash scripts/docker.sh ps
+docker compose config --quiet
+docker compose up -d --remove-orphans
+docker compose ps
 ```
 
-默认是 CUDA Compose。Ascend 使用独立的完整 Compose 文件；`.env.ascend.template` 已设置
-`CONTRACTLENS_PLATFORM=ascend`，复制为 `.env.ascend`（仓库根目录无 `.env` 时）或 `.env` 后，
-`scripts/docker.sh` 会自动读取目标平台与拓扑配置（Shell 环境变量优先），且 `down` 会通过
-`--remove-orphans` 清理所有旧拓扑容器：
-
-```bash
-cp .env.ascend.template .env.ascend
-bash scripts/docker.sh config
-bash scripts/docker.sh up
-bash scripts/docker.sh down
-```
-
-本地没有 Docker、目标驱动、模型缓存或 GPU/NPU 时，不要尝试运行上述命令；可先运行离线
-Python 测试和脚本语法检查，之后再在目标服务器完成 Compose 和真实解析烟测。
+昇腾新部署用 `cp .env.ascend.template .env`，并核对 worker 与 vLLM 的 CANN 可见编号。
+两种模板都可以用 `docker compose --env-file <模板> config --services` 预览。
+迁移现有部署时保留现场 `.env` 中的镜像、模型、端口、设备和业务参数，按拓扑补充
+`COMPOSE_FILE`。CUDA 单 Pipeline 分卡部署使用 `COMPOSE_FILE=compose.cuda.yaml`。
+拓扑列表、切换和回滚步骤见[部署指南](docs/container-deployment.md#compose-configuration)。
 
 ## 使用
 
@@ -252,10 +246,8 @@ uv run pytest
 - 当前采用失败即停止策略，不生成不完整的“成功”结果；断点续跑将在后续版本加入。
 - 跨页表格目前只做候选识别，不合并表格 HTML 或正文。
 
-### Ascend 多 Pipeline（仅静态验证）
+### 多 Pipeline 部署验证
 
-可选拓扑为 `api → Nginx → 2/4 个 Pipeline → Ascend vLLM`。
-四卡共卡模式使用 `CONTRACTLENS_PIPELINE_MODE=colocated`，每卡运行一个 Pipeline worker
-和一个 vLLM DP rank，四个 rank 共用一个 vLLM API Server。`.env.ascend.template` 已配置此模式。
-仅切换 Pipeline 拓扑时，可继续使用已有的网关和推理镜像。
-部署和硬件验收步骤见 [Ascend 指南](paddleocr-server/ASCEND.md#四卡共卡部署)。
+CUDA 和 Ascend 四卡共卡已通过配置渲染验证，设备映射、显存峰值和真实解析需在目标主机验收。
+Ascend 还支持两个或四个 worker 共用一张 Pipeline NPU 的分卡副本模式。
+验收步骤见[部署指南](docs/container-deployment.md)和[昇腾指南](paddleocr-server/ASCEND.md#四卡共卡部署)。

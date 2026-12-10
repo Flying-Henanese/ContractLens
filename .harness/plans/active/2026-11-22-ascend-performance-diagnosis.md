@@ -56,7 +56,7 @@ pidstat -t -u -w -p "$pipeline_pid" 1 60
 | VLM 单副本 | 两端都用 `TP=1, DP=1`，预热后从诊断客户端直接用相同正文块和表格块请求 vLLM，固定模型、图片像素、prompt、采样参数和生成上限。先测并发 1，再固定同一并发测批量。 | 在输入和输出 token 可比时，高首 token 延迟需要结合排队、视觉编码和 prefill 判断。每输出 token 耗时高，重点查 decode 和运行时。VLM 单块接近时，继续查前道和调度。 |
 | DP4 调度 | 在一台 910B 上，用同样的裁块负载和端到端页集对比 `DP=1` 和 `DP=4`。DP1 选 DP4 已用的一张卡。固定 Pipeline、TP、每卡预算、镜像和入口并发。对应调整 DP 和可见设备，预热后再测。 | 各 rank 持续低 `running` 且 `waiting` 低，先查供给和批量。长期只有少数 rank 产生 token，查调度和设备映射。`waiting` 持续积压且 preemption 增长，查 KV cache。DP1 持续快于 DP4 时，再检查宿主线程竞争和 DP 开销。 |
 
-昇腾的 DP1 和 DP4 两组均显式设置同一个分卡模式（`CONTRACTLENS_PIPELINE_MODE=single`，或固定 worker 数的 `replicas`），保持 Pipeline 卡和其他配置一致，只调整 `VLM_DATA_PARALLEL_SIZE` 与 `VLM_NPU_IDS`。两组均先用 `bash scripts/docker.sh config` 核对生效的 vLLM 参数和设备列表。模板默认的 `colocated` 会强制配置 DP4 并覆盖 VLM 可见设备，共卡拓扑单独做对照。
+昇腾的 DP1 和 DP4 两组均在 `.env` 中用 `COMPOSE_FILE` 选择同一个分卡拓扑，保持 Pipeline 卡和其他配置一致，只调整 `VLM_DATA_PARALLEL_SIZE` 与 `VLM_NPU_IDS`。两组均先用 `docker compose config` 核对生效的 vLLM 参数和设备列表。模板选择的共卡拓扑固定 DP4 并独立配置 VLM 可见设备，作为另一组对照。
 
 PaddleX 3.7 的 Serving 在 PDFium 锁内逐页渲染。如果现场版本的导入路径一致，可在两个实际 Pipeline 容器中用下面的命令测渲染。`sample_pdf` 是宿主机上的抽样 PDF。输入传输和 Python 导入在计时范围外，命令只打印页数和耗时。
 
@@ -102,7 +102,7 @@ for run in range(4):
 | 参数 | 初值或候选 | 何时调整 |
 | --- | --- | --- |
 | `PDF_PARSER_CONCURRENCY`（CLI `--concurrency`） | 默认 `1`，先试 `2`、`4` | 网关逐页发送时观察实际重叠页数。直调 PaddleX 的实验由诊断客户端控制并发。 |
-| `CONTRACTLENS_PIPELINE_MODE`、`CONTRACTLENS_PIPELINE_WORKERS` | `single`、`replicas`（`2`/`4`）与 `colocated`（`.env.ascend.template` 默认） | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共卡/共用的 Pipeline NPU 和 CPU 是否出现争用。 |
+| `COMPOSE_FILE` | 昇腾单 Pipeline、2/4 worker 分卡、四卡共卡（`.env.ascend.template` 默认） | 多个独立请求可以分发时评估。比较 worker 是否同时在处理，以及共卡/共用的 Pipeline NPU 和 CPU 是否出现争用。 |
 | `PIPELINE_NPU_ID`、`VLM_NPU_IDS`、`VLM_DATA_PARALLEL_SIZE`、`CONTRACTLENS_COLOCATED_*` | 现场 DP4 对 DP1，可进一步试 DP2；`colocated` 固定 4 卡共卡 DP4 | 固定每卡预算和输入负载，核对可见实例、设备挂载和 rank 映射。`single`/`replicas` 模式使用空闲独立卡分离 Pipeline 与 VLM；`colocated` 模式 4 个 worker 与 4 个 DP rank 一一共享 4 张卡，需实测单卡 HBM 与算力争用。 |
 | `tensor-parallel-size`、`VLM_DATA_PARALLEL_BACKEND` | `1`、`mp` | 作为拓扑控制项记录。仅当现场模型或部署需求需要 TP、或后端版本限制时单独立项验证。TP 扩展须重新核对支持范围、进程和设备映射。 |
 
@@ -169,7 +169,7 @@ for run in range(4):
 
 ## 恢复与回滚
 
-- 实验前记下现场原配置、镜像和设备映射。发生 OOM、容器重启、持续超时或质量回归时停止加压。恢复原 YAML、环境和 Compose 选择，用根目录 `scripts/docker.sh config`、`up`、`ps` 复核，重新跑最小真实解析。
+- 实验前记下现场原配置、镜像和设备映射。发生 OOM、容器重启、持续超时或质量回归时停止加压，按[拓扑回滚流程](../../workflows/remote-deploy-and-smoke.md#拓扑切换与回滚)恢复原配置并重新跑最小真实解析。
 - 改动只进入批准的实验配置和窗口。保留现有工作区改动、模型缓存和原始 PDF。
 
 ## 结果总结

@@ -1,5 +1,5 @@
 # Historical inference-only reference. ContractLens production must use the root
-# compose.yaml through ../scripts/docker.sh so api, PaddleX, and vLLM share one lifecycle.
+# Compose files selected by COMPOSE_FILE in the root .env.
 services:
   paddleocr-vlm-server:
     image: ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-genai-vllm-server:${VLM_IMAGE_TAG:-paddleocr3.8-nvidia-gpu-vllm0.19.0}

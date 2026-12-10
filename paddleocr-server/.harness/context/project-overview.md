@@ -15,9 +15,8 @@ External caller -> ContractLens gateway -> PaddleX Pipeline -> vLLM ranks
 ```
 
 The module keeps CUDA and Ascend inference settings separate, but it is not an
-independently deployable ContractLens product. Use root Compose and
-`scripts/docker.sh`; never use this directory's historical CUDA Compose or
-host launcher to operate the product.
+independently deployable ContractLens product. Operate ContractLens with
+`docker compose` and the deployment `.env` from the repository root.
 
 ## Inference capabilities
 
@@ -30,7 +29,7 @@ host launcher to operate the product.
 
 ## Important files
 
-- `../compose.yaml`, `../compose.ascend.yaml`: supported production orchestration.
+- `../compose.cuda.yaml`, `../compose.ascend.yaml`: supported production orchestration.
 - `PaddleOCR-VL-1.8.yaml`: Pipeline topology and features.
 - `vllm_config.yaml`, `docker/vlm-entrypoint.sh`: CUDA vLLM runtime template and
   startup script with a device-count check.

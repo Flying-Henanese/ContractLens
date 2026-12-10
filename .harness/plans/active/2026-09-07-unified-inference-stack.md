@@ -151,8 +151,6 @@ ContractLens/
     compose.cuda.yaml
     compose.ascend.yaml
     compose.diagnostics.yaml    # opt-in localhost-only raw-port access
-  scripts/
-    docker.sh                   # sole supported lifecycle entry
   docs/architecture/
 ```
 
@@ -304,10 +302,9 @@ without changing their values or upgrading images/dependencies.  Model cache
 paths become required deployment variables with the current T4 value preserved
 only in an untracked environment file.
 
-`scripts/docker.sh` becomes the sole release entry point. It must provide
-`config`, `build`, `up`, `ps`, `logs`, `restart`, `down`, and `smoke` commands
-that select CUDA or Ascend overlays explicitly. It never runs recursive cleanup,
-removes model caches, or resets a worktree.
+Use root `docker compose` with the deployment `.env` selecting the platform
+and overlays via `COMPOSE_FILE`. See the [deployment workflow](../../workflows/remote-deploy-and-smoke.md)
+for lifecycle commands and PDF smoke tests.
 
 ## Migration stages
 
@@ -446,7 +443,7 @@ part of rollback. There is no persistent application data migration to reverse.
   `paddleocr-server` main history as `paddleocr-server/`, and added root CUDA
   and Ascend Compose topologies. The gateway depends on the PaddleX healthcheck
   and receives the internal `http://paddleocr-vl-api:8080` endpoint; PaddleX
-  depends on the vLLM healthcheck. `scripts/docker.sh` selects the CUDA or
+  depends on the vLLM healthcheck. At that point `scripts/docker.sh` selected the CUDA or
   Ascend topology through `CONTRACTLENS_PLATFORM`.
 - 2026-09-11: Corrected the inference services to read their entrypoint and
   Pipeline configuration from a read-only `./paddleocr-server` directory mount.
@@ -460,7 +457,7 @@ part of rollback. There is no persistent application data migration to reverse.
   port-isolation stages.
 - 2026-09-11: Aligned the imported inference module's README, Ascend guide,
   module-local Harness, and historical Compose references with the monorepo
-  boundary. They now direct ContractLens production operations to root Compose
+  boundary. At that point they directed ContractLens production operations to root Compose
   and `scripts/docker.sh`, distinguish historical two-service evidence from the
   unverified root Ascend topology, and retain the original inference files only
   as configuration references.

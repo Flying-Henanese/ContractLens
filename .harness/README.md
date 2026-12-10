@@ -7,12 +7,12 @@
 | 任务 | 必读内容 | 执行入口 |
 | --- | --- | --- |
 | 定位模块或理解数据流 | [`architecture/README.md`](architecture/README.md) | `rg`、相关测试 |
-| 核对 PaddleX、vLLM 或硬件配置 | [推理模块 Harness](../paddleocr-server/.harness/README.md) | `bash scripts/docker.sh config` |
+| 核对 PaddleX、vLLM 或硬件配置 | [推理模块 Harness](../paddleocr-server/.harness/README.md) | `docker compose config --quiet` |
 | 修改稳定跨模块行为 | 架构说明及 [`architecture/invariants.md`](architecture/invariants.md) | [本地交付门槛](workflows/change.md#验证和交付) |
 | 实现、修复或重构 | [`workflows/change.md`](workflows/change.md) | [本地交付门槛](workflows/change.md#验证和交付) |
 | 代码评审 | [`workflows/review.md`](workflows/review.md) | 定向测试、`git diff` |
 | 远端协议或模型行为 | [`workflows/remote-validation.md`](workflows/remote-validation.md) 和 [`operations/remote-state.md`](operations/remote-state.md) | `uv run pdf-parser`、`scripts/validate_result.py`、[证件 OCR 专项烟测](workflows/remote-validation.md#证件-ocr-专项烟测) |
-| 部署到 T4 并验证 | [`workflows/remote-deploy-and-smoke.md`](workflows/remote-deploy-and-smoke.md) 和 [`operations/remote-targets.md`](operations/remote-targets.md) | SSH、`bash scripts/docker.sh`、`uv run pdf-parser` |
+| 部署到 T4 并验证 | [`workflows/remote-deploy-and-smoke.md`](workflows/remote-deploy-and-smoke.md) 和 [`operations/remote-targets.md`](operations/remote-targets.md) | SSH、`docker compose`、`uv run pdf-parser` |
 | 跨模块或多阶段任务 | [`plans/CONVENTIONS.md`](plans/CONVENTIONS.md) | `plans/active/` |
 | 查找历史决策或实验 | `plans/archive/`、`reports/` | 只读历史证据 |
 

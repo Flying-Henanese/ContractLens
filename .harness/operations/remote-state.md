@@ -249,9 +249,8 @@ curl -sS --max-time 180 --noproxy '*' --fail \
   -o output/smoke/t4-cuda-cc28932-paddlex-cli.json
 ```
 
-> 当时由 `cc28932` 的根 Compose 根据 `.env` 的平台值选择 CUDA。当前分支由 `scripts/docker.sh`
-> 选择平台并为 `down` 传递 `--remove-orphans`。当前选择规则见[架构说明](../architecture/README.md#compose-拓扑)，
-> 停机预演的实机证据对应 `cc28932`。
+> 当时由 `cc28932` 的根 Compose 根据 `.env` 的平台值选择 CUDA，停机预演的实机证据对应该提交。
+> 当前入口见[架构说明](../architecture/README.md#compose-拓扑)。
 
 ## 其他分支的历史观测（2026-11-13，T4 CUDA 副本实验）
 

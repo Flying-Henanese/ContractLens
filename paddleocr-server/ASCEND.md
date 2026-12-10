@@ -8,7 +8,8 @@ ContractLens api -> PaddleX Pipeline -> PaddleOCR-VL / vLLM
 ```
 
 本目录旧有的 `paddleocr-server/compose.ascend.yaml` 与 `vlm-entrypoint-ascend.sh` 已移除；
-Ascend 部署必须从仓库根目录通过 `scripts/docker.sh` 使用根 `compose.ascend.yaml`。
+Ascend 部署从仓库根目录通过原生 `docker compose` 管理，`.env` 的 `COMPOSE_FILE` 以
+`compose.ascend.yaml` 开头并按需叠加副本配置。
 
 ## 当前验证状态
 
@@ -18,7 +19,7 @@ Ascend 部署必须从仓库根目录通过 `scripts/docker.sh` 使用根 `compo
 
 ## 生产前置条件
 
-- Linux、Docker Engine 与 Docker Compose v2。
+- Linux、Docker Engine 与 Docker Compose v2.24.4 或以上版本。
 - 兼容的昇腾 910B、驱动、固件和 NPU 容器运行环境。
 - 宿主机可执行 `npu-smi info`，并提供 `/usr/local/Ascend/driver`、
   `/usr/local/bin/npu-smi` 与 `/usr/local/dcmi`。
@@ -32,27 +33,26 @@ NVIDIA 镜像，并在目标主机上验证该预期。
 
 ## 根目录生产启动
 
-从仓库根目录复制模板并按已核对的 NPU 分配调整环境文件。模板已预设
-`CONTRACTLENS_PLATFORM=ascend`；无根目录 `.env` 时复制为 `.env.ascend`（或直接写为 `.env`），
-`scripts/docker.sh` 会自动识别平台和拓扑（Shell 环境变量仍可临时覆盖），`down` 也会通过
-`--remove-orphans` 清理所有旧容器：
+新部署从仓库根目录将模板复制为 `.env`，按已核对的 NPU 分配调整变量。模板的
+`COMPOSE_FILE` 选择四卡共卡。迁移已有部署时，基于原环境文件保留现场参数，再按
+[拓扑列表](../docs/container-deployment.md#compose-configuration)设置 `COMPOSE_FILE`。
 
 ```bash
-cp .env.ascend.template .env.ascend
-bash scripts/docker.sh config
+cp .env.ascend.template .env
+docker compose config --quiet
 ```
 
 首次启动或网关 `pyproject.toml`、`uv.lock`、Dockerfile、镜像构建参数变化时才构建网关镜像：
 
 ```bash
-bash scripts/docker.sh build
+docker compose build --pull
 ```
 
 无论是否构建，都通过同一入口启动并检查所选拓扑的服务。
 
 ```bash
-bash scripts/docker.sh up
-bash scripts/docker.sh ps
+docker compose up -d --remove-orphans
+docker compose ps
 ```
 
 确认网关 `http://127.0.0.1:8888/openapi.json`、PaddleX
@@ -76,20 +76,18 @@ Nginx 模板需要 Nginx >= 1.27.3；默认 `nginx:1.29.7-alpine`，直接由 Co
 没有自定义 Dockerfile。ARM/x86 主机应核对所选标签或 digest 的 CPU 架构。
 可通过 `PIPELINE_PROXY_IMAGE` 固定目标架构或多架构索引 digest。
 
-复制根 `.env.ascend.template` 到 `.env.ascend`，设置：
+两 worker 分卡部署在根 `.env` 中设置下列值。四 worker 分卡在文件列表末尾添加
+`:compose.replicas4.ascend.yaml`。
 
 ```dotenv
-CONTRACTLENS_PIPELINE_MODE=replicas
-CONTRACTLENS_PIPELINE_WORKERS=2
+COMPOSE_FILE=compose.ascend.yaml:compose.replicas.ascend.yaml
 PIPELINE_SUBGRAPH_CONCURRENCY=16
 ```
 
-脚本自动从 `.env.ascend`（或 `.env`）读取平台、模式和副本数。Shell 中同名的非空变量可临时覆盖文件值。
-
 ```bash
-bash scripts/docker.sh config
-bash scripts/docker.sh up
-bash scripts/docker.sh ps
+docker compose config --quiet
+docker compose up -d --remove-orphans
+docker compose ps
 ```
 
 默认多个 Pipeline 共享 NPU 7，VLM 保持 NPU 4/5/6、DP=3。
@@ -103,9 +101,8 @@ Nginx 不挂载 NPU，不自动重发 POST。普通副本和共卡模式共用�
 烟测和并发测试，核对结果质量、超时、NPU 内存与重启次数。静态检查不代表这些项目通过。
 真实结果仅写入 `output/smoke/`。网关重试仍由原有 `PDF_PARSER_RETRIES` 控制。
 
-恢复单 Pipeline 时，将 env 文件中的模式设为 `single`，然后运行 `bash scripts/docker.sh up`
-（停机使用 `bash scripts/docker.sh down`，脚本会附带 `--remove-orphans`）。
-统一入口会恢复原 Pipeline 服务并移除副本，无需手动启动或停止独立容器。
+恢复单 Pipeline 时，使用当前配置执行 `docker compose down --remove-orphans` 释放设备。
+将 `.env` 的 `COMPOSE_FILE` 改为 `compose.ascend.yaml`，再校验并启动整套服务。
 
 ## 四卡共卡部署
 
@@ -113,32 +110,32 @@ Nginx 不挂载 NPU，不自动重发 POST。普通副本和共卡模式共用�
 `http://paddleocr-vlm-server:8118/v1`。单个 vLLM API Server 以 `TP=1`、`DP=4`、`mp`
 启动并在四个 rank 间分发版面块。Nginx 继续在四个 PaddleX worker 间分发文档请求。
 
-模板已经设置 `CONTRACTLENS_PLATFORM=ascend`、`CONTRACTLENS_PIPELINE_MODE=colocated` 和三组卡号。
-复制成 `.env.ascend`（无 `.env` 时）后，在仓库根目录运行以下命令检查配置。
+模板中的 `COMPOSE_FILE` 按顺序叠加两层副本配置和共卡配置。填写实际卡号后，在根目录用
+以下命令核对配置。
 
 ```bash
-bash scripts/docker.sh config
-bash scripts/docker.sh config --format json
+docker compose config --quiet
+docker compose config --format json
 ```
 
-`CONTRACTLENS_COLOCATED_NPU_IDS` 按 `pipeline-1` 到 `pipeline-4` 的顺序指定宿主机
-`/dev/davinciN` 设备。若 CANN 的可见编号与设备文件编号不同，使用下列变量表达各自的编号，
-两个列表的每个位置都要指向物理列表同一位置的卡。
-脚本按 CANN 要求对传给 vLLM 的可见编号做数值升序排列，worker 的设备分配按原顺序。
-普通副本模式曾用 `/dev/davinci7` 配合可见编号 `3`，请按现场映射确认共卡变量。
-[华为 CANN 可见设备说明](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/900/maintenref/envvar/envref_07_0028.html)
+下列编号必须对应同一组物理卡。普通副本模式曾用 `/dev/davinci7` 配合可见编号 `3`，共卡
+变量按现场映射填写。[华为 CANN 可见设备说明](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/900/maintenref/envvar/envref_07_0028.html)
 
-| 环境变量 | 用途 | 未设置时 |
-| --- | --- | --- |
-| `CONTRACTLENS_COLOCATED_PIPELINE_RT_IDS` | 各独立 worker 容器中的 CANN 可见编号。独立容器的编号可以重复 | 沿用物理列表 |
-| `CONTRACTLENS_COLOCATED_VLM_RT_IDS` | vLLM 容器中四张卡的 CANN 可见编号，四个编号必须不同 | 沿用物理列表 |
+| 环境变量 | 用途 |
+| --- | --- |
+| `CONTRACTLENS_COLOCATED_DEVICE_{1..4}` | 对应四个 worker 的互异 `/dev/davinciN` 设备编号 |
+| `CONTRACTLENS_COLOCATED_WORKER_RT_{1..4}` | 各 worker 容器中的 CANN 可见编号，独立容器的编号可以重复 |
+| `CONTRACTLENS_COLOCATED_VLM_RT_IDS` | vLLM 所见的四个互异 CANN 编号，按数值升序填写 |
+| `COLOCATED_VLM_GPU_MEMORY_UTILIZATION` | 每个 vLLM rank 的 HBM 预算比例，默认 `0.3` |
 
-现场确认设备编号后，在同一 Shell 执行 `bash scripts/docker.sh up` 和 `bash scripts/docker.sh ps`。
+迁移已有昇腾共卡部署时，将旧配置生效的 `VLM_GPU_MEMORY_UTILIZATION` 填到共卡预算变量。
+现场确认设备编号后，执行 `docker compose up -d --remove-orphans` 和 `docker compose ps`。
 用 `npu-smi info` 核对每张物理卡上的 PaddleX 和 vLLM 进程，检查 `/v1/models`，再用代表性 PDF
 验证完整页数、耗时、各 rank 的负载和每张卡的 HBM 峰值。当前共卡模式仅通过静态配置检查。
 
-恢复分卡部署时，将 `CONTRACTLENS_PIPELINE_MODE` 切回 `replicas` 或 `single`，按原配置运行
-`bash scripts/docker.sh up`。`VLM_NPU_IDS` 和 `VLM_DATA_PARALLEL_SIZE` 将重新从原配置读取。
+恢复分卡部署时，先用当前配置停掉共卡服务并确认释放设备，再恢复原分卡的 `COMPOSE_FILE`
+和参数，校验并启动。分卡拓扑沿用 `VLM_NPU_IDS`、`VLM_DATA_PARALLEL_SIZE` 和
+`VLM_GPU_MEMORY_UTILIZATION`。
 
 ## 网关镜像构建：文件描述符不足
 
@@ -146,11 +143,11 @@ bash scripts/docker.sh config --format json
 (os error 24)`，表示构建进程触及文件描述符上限；不是 PaddleOCR 或 NPU 推理错误。
 `Dockerfile.ascend` 关闭可选的 uv 字节码预编译（`UV_COMPILE_BYTECODE=0`），
 避免该编译阶段；依赖和 Python 版本保持原配置。未预编译可能增加 Python 冷启动耗时。
-修改后在保留 Ascend 平台和副本环境变量的终端执行：
+修改后从仓库根目录用已选的昇腾拓扑执行：
 
 ```bash
-bash scripts/docker.sh build
-bash scripts/docker.sh up
+docker compose build --pull
+docker compose up -d --remove-orphans
 ```
 
 无需清空模型缓存或全量禁用 Docker 构建缓存。此变更仍需目标 ARM 构建器重建验证；

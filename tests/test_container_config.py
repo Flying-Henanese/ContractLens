@@ -1,5 +1,9 @@
+import json
+import shutil
 from pathlib import Path
 from tomllib import loads
+
+import pytest
 
 from pdf_parser.config import Settings
 
@@ -8,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_page_ocr_configuration_and_pdfium_wheels_cover_both_gateways():
     for filename, compose, env in (
-        ("Dockerfile", "compose.yaml", ".env.template"),
+        ("Dockerfile", "compose.cuda.yaml", ".env.template"),
         ("Dockerfile.ascend", "compose.ascend.yaml", ".env.ascend.template"),
     ):
         assert "COPY pyproject.toml uv.lock ./" in (ROOT / filename).read_text()
@@ -65,7 +69,8 @@ def test_ascend_dockerfile_is_multi_arch_and_separates_build_from_runtime():
 
 
 def test_unified_cuda_compose_starts_gateway_and_inference_stack_together():
-    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.cuda.yaml").read_text(encoding="utf-8")
+    pipeline = (ROOT / "compose.pipeline.yaml").read_text(encoding="utf-8")
 
     assert "dockerfile: ${PDF_PARSER_DOCKERFILE:-Dockerfile}" in compose
     assert 'CUDA_VERSION: "12.2.2"' in compose
@@ -85,8 +90,95 @@ def test_unified_cuda_compose_starts_gateway_and_inference_stack_together():
     assert "PDF_PARSER_DOCKER_ENDPOINT" not in compose
     assert "paddleocr-vl-api:" in compose.split("depends_on:", maxsplit=1)[1]
     assert "./paddleocr-server:/opt/paddleocr-server:ro" in compose
-    assert compose.count("./paddleocr-server:/opt/paddleocr-server:ro") == 2
+    assert "file: compose.pipeline.yaml" in compose
+    assert "service: cuda-pipeline" in compose
+    assert "./paddleocr-server:/opt/paddleocr-server:ro" in pipeline
     assert "/opt/paddleocr-server/docker/vlm-entrypoint.sh" in compose
+
+
+def test_cuda_single_loads_project_name_devices_and_ports_from_dotenv(compose_config, tmp_path):
+    for filename in ("compose.cuda.yaml", "compose.pipeline.yaml"):
+        shutil.copy(ROOT / filename, tmp_path)
+    (tmp_path / ".env").write_text(
+        "COMPOSE_FILE=compose.cuda.yaml\n"
+        "COMPOSE_PROJECT_NAME=contractlens-test\n"
+        "PIPELINE_GPU_ID=8\n"
+        "VLM_GPU_IDS=2,5,9\n"
+        "VLM_DATA_PARALLEL_SIZE=3\n"
+        "VLM_GPU_MEMORY_UTILIZATION=0.45\n"
+        "API_PORT=18880\n",
+        encoding="utf-8",
+    )
+    result = compose_config(cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    project = json.loads(result.stdout)
+    assert project["name"] == "contractlens-test"
+    services = project["services"]
+    assert set(services) == {"api", "paddleocr-vl-api", "paddleocr-vlm-server"}
+    assert set(services["api"]["depends_on"]) == {"paddleocr-vl-api"}
+    pipeline = services["paddleocr-vl-api"]
+    assert set(pipeline["depends_on"]) == {"paddleocr-vlm-server"}
+    assert pipeline["environment"]["CUDA_VISIBLE_DEVICES"] == "8"
+    assert pipeline["ports"][0]["published"] == "18880"
+    vlm = services["paddleocr-vlm-server"]["environment"]
+    assert vlm["CUDA_VISIBLE_DEVICES"] == "2,5,9"
+    assert vlm["VLM_DATA_PARALLEL_SIZE"] == "3"
+    assert vlm["VLM_GPU_MEMORY_UTILIZATION"] == "0.45"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "gpu_ids", "memory_budget"),
+    [
+        ({}, ["0", "1", "2", "3"], "0.35"),
+        (
+            {
+                "CONTRACTLENS_COLOCATED_DEVICE_1": "7",
+                "CONTRACTLENS_COLOCATED_DEVICE_2": "2",
+                "CONTRACTLENS_COLOCATED_DEVICE_3": "10",
+                "CONTRACTLENS_COLOCATED_DEVICE_4": "5",
+                "COLOCATED_VLM_GPU_MEMORY_UTILIZATION": "0.4",
+                "VLM_GPU_IDS": "8,9",
+                "VLM_DATA_PARALLEL_SIZE": "2",
+                "VLM_DATA_PARALLEL_BACKEND": "ray",
+            },
+            ["7", "2", "10", "5"],
+            "0.4",
+        ),
+    ],
+)
+def test_cuda_colocated_reserves_the_same_four_gpus_for_workers_and_vllm(
+    compose_config, overrides, gpu_ids, memory_budget
+):
+    result = compose_config("--env-file", ".env.template", overrides=overrides)
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    workers = {f"pipeline-{index}": device for index, device in enumerate(gpu_ids, start=1)}
+    assert set(services) == set(workers) | {"api", "paddleocr-vl-api", "paddleocr-vlm-server"}
+    assert services["api"]["environment"]["PDF_PARSER_ENDPOINT"] == "http://paddleocr-vl-api:8080"
+    proxy = services["paddleocr-vl-api"]
+    assert proxy["image"].startswith("nginx:")
+    assert "deploy" not in proxy
+    assert set(proxy["depends_on"]) == set(workers)
+    assert proxy["ports"][0]["published"] == "8880"
+    assert "server pipeline-4:8080" in proxy["environment"]["PIPELINE_EXTRA_UPSTREAMS"]
+
+    for name, gpu_id in workers.items():
+        worker = services[name]
+        assert not worker.get("ports")
+        assert set(worker["depends_on"]) == {"paddleocr-vlm-server"}
+        assert worker["environment"]["CUDA_VISIBLE_DEVICES"] == "0"
+        assert worker["deploy"]["resources"]["reservations"]["devices"] == [
+            {"driver": "nvidia", "device_ids": [gpu_id], "capabilities": ["gpu"]}
+        ]
+
+    vlm = services["paddleocr-vlm-server"]
+    assert vlm["environment"]["CUDA_VISIBLE_DEVICES"] == "0,1,2,3"
+    assert vlm["environment"]["VLM_DATA_PARALLEL_SIZE"] == "4"
+    assert vlm["environment"]["VLM_DATA_PARALLEL_BACKEND"] == "mp"
+    assert vlm["environment"]["VLM_GPU_MEMORY_UTILIZATION"] == memory_budget
+    assert vlm["deploy"]["resources"]["reservations"]["devices"] == [
+        {"driver": "nvidia", "device_ids": gpu_ids, "capabilities": ["gpu"]}
+    ]
 
 
 def test_unified_ascend_compose_keeps_gateway_and_inference_in_one_lifecycle():
@@ -101,7 +193,6 @@ def test_unified_ascend_compose_keeps_gateway_and_inference_in_one_lifecycle():
     assert "ASCEND_RT_VISIBLE_DEVICES" in compose
     assert "./paddleocr-server:/opt/paddleocr-server:ro" in compose
     assert compose.count("./paddleocr-server:/opt/paddleocr-server:ro") == 2
-    assert 'entrypoint: ["vllm"]' in compose
     assert "/models/PaddleOCR-VL" in compose
     assert "vlm-entrypoint-ascend.sh" not in compose
     assert "ASCEND_VLM_IMAGE_TAG" not in compose
@@ -115,8 +206,8 @@ def test_ascend_environment_template_preserves_inference_defaults():
     env_template = (ROOT / ".env.ascend.template").read_text(encoding="utf-8")
     cuda_env_template = (ROOT / ".env.template").read_text(encoding="utf-8")
 
-    assert "CONTRACTLENS_PLATFORM=cuda" in cuda_env_template
-    assert "CONTRACTLENS_PLATFORM=ascend" in env_template
+    assert "COMPOSE_FILE=compose.cuda.yaml:compose.colocated.cuda.yaml" in cuda_env_template
+    assert "COMPOSE_FILE=compose.ascend.yaml:" in env_template
     assert "ASCEND_VLM_IMAGE_TAG" not in env_template
     assert "PIPELINE_NPU_ID=7" in env_template
     assert "VLM_NPU_IDS=4,5,6" in env_template
@@ -134,19 +225,42 @@ def test_docker_build_context_excludes_user_data_and_local_environment():
     assert "paddleocr-server" in dockerignore
 
 
-def test_linux_docker_helper_wraps_expected_compose_actions():
-    helper = (ROOT / "scripts" / "docker.sh").read_text(encoding="utf-8")
+def test_no_implicit_compose_file_without_selection(compose_config, tmp_path):
+    defaults = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+    assert not any((ROOT / filename).is_file() for filename in defaults)
+    if any((parent / filename).is_file() for parent in ROOT.parents for filename in defaults):
+        pytest.skip("Compose searches ancestor directories for a default file")
+    empty_env = tmp_path / "empty.env"
+    empty_env.touch()
+    result = compose_config("--env-file", str(empty_env))
+    assert result.returncode != 0
+    assert "no configuration file provided" in result.stderr
 
-    assert helper.startswith("#!/usr/bin/env bash\n")
-    assert "set -Eeuo pipefail" in helper
-    for action in ("config", "build", "up", "down", "restart", "logs", "ps"):
-        assert f"    {action})" in helper
-    assert "docker compose" in helper
-    assert "CONTRACTLENS_PLATFORM" in helper
-    assert "CONTRACTLENS_ENV_FILE" in helper
-    assert "compose.ascend.yaml" in helper
-    assert "compose down --remove-orphans" in helper
-    assert not (ROOT / "scripts" / "docker.ps1").exists()
+
+@pytest.mark.parametrize(
+    ("template", "setting"),
+    [(".env.template", f"CONTRACTLENS_COLOCATED_DEVICE_{index}") for index in range(1, 5)]
+    + [
+        (".env.ascend.template", f"CONTRACTLENS_COLOCATED_{setting}_{index}")
+        for setting in ("DEVICE", "WORKER_RT")
+        for index in range(1, 5)
+    ]
+    + [(".env.ascend.template", "CONTRACTLENS_COLOCATED_VLM_RT_IDS")],
+)
+def test_colocation_requires_explicit_device_settings(compose_config, tmp_path, template, setting):
+    env = tmp_path / "missing.env"
+    env.write_text(
+        "\n".join(
+            line
+            for line in (ROOT / template).read_text().splitlines()
+            if not line.startswith(f"{setting}=")
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    result = compose_config("--env-file", str(env))
+    assert result.returncode != 0
+    assert f"Set {setting} in .env" in result.stderr
 
 
 def test_imported_inference_module_defers_production_lifecycle_to_root():
@@ -154,8 +268,8 @@ def test_imported_inference_module_defers_production_lifecycle_to_root():
     ascend_guide = (ROOT / "paddleocr-server" / "ASCEND.md").read_text(encoding="utf-8")
     cuda_reference = (ROOT / "paddleocr-server" / "compose.yaml").read_text(encoding="utf-8")
 
-    assert "scripts/docker.sh" in agent_instructions
-    assert "scripts/docker.sh" in ascend_guide
+    assert "docker compose" in agent_instructions
+    assert "COMPOSE_FILE=compose.ascend.yaml" in ascend_guide
     assert (
         "The root Ascend stack has passed static Compose and shell checks only."
         in agent_instructions

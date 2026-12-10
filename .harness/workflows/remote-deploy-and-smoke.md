@@ -4,7 +4,7 @@
 [`../operations/remote-targets.md`](../operations/remote-targets.md)。
 
 1. 运行[本地交付门槛](change.md#验证和交付)。
-2. 确认目标提交已推送，记录提交 SHA。
+2. 记录已通过检查的提交 SHA 及开发分支。
 3. 只读检查远端：
 
    ```sh
@@ -12,24 +12,27 @@
    ```
 
 4. 远端存在未提交改动、分支不符或目录不存在时停止。不得使用强制覆盖、`git reset --hard`
-   或递归删除。
-5. 确认远端分支后，必须先使用 fast-forward 同步代码，再验证 Compose 配置：
+   或递归删除。确认 T4 的当前提交和部署分支上游均可快进至目标提交，再将目标提交发布到
+   部署分支。
+5. 使用 fast-forward 同步代码，确认 T4 的 HEAD 等于已验证的目标 SHA。按根 `.env` 的
+   `COMPOSE_FILE` 验证配置。首次从旧入口迁移时先执行下文的[入口迁移](#入口迁移)。
 
    ```sh
-   ssh t4 "cd /home/mineru_dev/projects/ContractLens && git pull --ff-only && bash scripts/docker.sh config"
+   ssh t4 "cd /home/mineru_dev/projects/ContractLens && git pull --ff-only"
+   ssh t4 "cd /home/mineru_dev/projects/ContractLens && docker compose config --quiet"
    ```
 
 6. 配置验证成功后，按变更范围更新整套服务。仅在首次启动、`pyproject.toml`、`uv.lock`、
    Dockerfile 或镜像构建参数变化时构建网关镜像：
 
    ```sh
-   ssh t4 "cd /home/mineru_dev/projects/ContractLens && bash scripts/docker.sh build"
+   ssh t4 "cd /home/mineru_dev/projects/ContractLens && docker compose build --pull"
    ```
 
    无上述镜像输入变化时不构建。无论是否构建，都用同一生命周期入口更新并检查目标拓扑的全部容器：
 
    ```sh
-   ssh t4 "cd /home/mineru_dev/projects/ContractLens && bash scripts/docker.sh up && bash scripts/docker.sh ps"
+   ssh t4 "cd /home/mineru_dev/projects/ContractLens && docker compose up -d --remove-orphans && docker compose ps"
    ```
 
    `src/` 的网关代码由只读挂载和 Uvicorn reload 读取；`paddleocr-server/` 的入口和 Pipeline
@@ -44,8 +47,8 @@
    ssh t4 "docker logs --tail 200 <container>"
    ```
 
-8. 检查 `http://192.168.0.67:8888/openapi.json` 和
-   `http://192.168.0.67:8880/health`。
+8. 检查 `http://192.168.0.67:8888/openapi.json`、`http://192.168.0.67:8880/health` 和
+   `http://192.168.0.67:8118/v1/models`。
 9. 从本地显式选择已确认的 PaddleX 宿主机端点，通过 CLI 解析 PDF（显式关闭证件增强），
    将结果写入 `output/smoke/` 并调用 `validate_result.py`：
 
@@ -61,3 +64,21 @@
    追加[证件 OCR 专项烟测](remote-validation.md#证件-ocr-专项烟测)。
 
 日志和报告不得包含私钥、PDF Base64、Markdown 图片 Base64、完整远端响应或敏感正文。
+
+## 入口迁移
+
+首次升级到原生 Compose 时，在 `git pull` 前记录当前分支、项目名、容器和旧入口渲染的配置。
+旧环境文件和完整渲染 JSON 只留在目标主机的受限目录。基于现场环境文件生成候选，保留同一拓扑
+和 `COMPOSE_PROJECT_NAME`、镜像、模型、端口、缓存、设备及业务变量。T4 分卡拓扑设置
+`COMPOSE_FILE=compose.cuda.yaml`。检查 Shell 中是否存在影响选择的 Compose 变量。
+
+拉取目标提交后，用 `docker compose --env-file "$candidate" config --format json` 渲染候选，
+核对与旧配置的服务、项目名、启动参数和设备映射一致，再原子替换根 `.env`。原拓扑通过健康检查
+和真实解析后，保留一份已验证的原生 `.env` 供拓扑切换时回滚。
+
+## 拓扑切换与回滚
+
+停机前，用候选 `.env` 核对项目名、服务集合、镜像可用性和每张卡的实际分配。安排容器重建窗口，
+保持当前 `.env` 执行 `docker compose down --remove-orphans`，确认旧容器释放设备后再原子
+替换 `.env`。按常规流程启动和验证。切换失败时先以当前配置停下新拓扑，再恢复已验收的旧
+`.env` 并启动旧拓扑，复核容器健康、设备映射和真实解析。
