@@ -111,9 +111,7 @@ genai_config:
 - Compose 使用服务名访问；`start_vl.sh` 在运行时将地址替换为
   `http://127.0.0.1:8118/v1`。
 - `max_concurrency: 64` 控制 Pipeline 同时提交的版面块请求数。
-- Ascend 普通副本和共卡模式的入口读取 `PIPELINE_SUBGRAPH_CONCURRENCY`（默认 `16`），生成
-  `/tmp/pipeline-replicas.yaml` 时只替换字面值 `max_concurrency: 16`。当前 YAML
-  使用 `64`，生成的配置会沿用这个值。试跑前核对 worker 实际读取的 YAML。
+- CUDA 与 Ascend 的单 Pipeline、普通副本和共卡 worker 均直接读取 `/opt/paddleocr-server/PaddleOCR-VL-1.8.yaml` 中的 `max_concurrency`；调整并发时直接修改该文件并重启对应 Pipeline 容器。
 - `batch_size: 4096` 是模块批处理配置，不应直接解释为 4096 个并发 HTTP
   请求。
 

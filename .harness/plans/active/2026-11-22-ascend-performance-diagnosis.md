@@ -93,7 +93,7 @@ for run in range(4):
 | VLM 有持续排队、KV cache 接近满且发生抢占 | 固定并发。若每卡 `VLM_GPU_MEMORY_UTILIZATION` 实际为 `0.3` 且有明确 HBM 余量，试 `0.4`，或单独降低并发比较。若 cache 有余量而序列数持续顶到上限，再独立测试 `VLM_MAX_NUM_SEQS`。`VLM_MAX_NUM_BATCHED_TOKENS` 仅在实测显示 token 调度预算受限时另测。 | 排队或抢占下降，成功页/秒提高，HBM 无异常，容器无 OOM 或重启。 |
 | 固定裁块在 910B 的单副本仍明显慢 | 查实际图模式、dtype、注意力后端和宿主线程。按现场版本文档核对 ACLGraph、绑核、NUMA 和 CPU 配额，再做一项配置的对照。 | 能解释慢在首 token、decode 或宿主侧调度，并给出调整前后的指标。镜像或驱动变更另行评估。 |
 
-副本入口的替换仍匹配 `max_concurrency: 16`，当前模板已经是 `64`，因此生成的 `/tmp/pipeline-replicas.yaml` 仍沿用 `64`。开展副本并发对照前，先确认生成文件确实采用候选值。表中的初值来自仓库或用户报告，现场先核对实际值。见 [Pipeline 配置](../../../paddleocr-server/.harness/context/pipeline-configuration.md#vlrecognition)。
+普通副本和共卡 worker 直接读取 `/opt/paddleocr-server/PaddleOCR-VL-1.8.yaml` 中的 `max_concurrency`。开展并发对照前，直接修改该 YAML 并重启对应 Pipeline 容器，同时核对现场实际生效值。表中的初值来自仓库或用户报告，现场先核对实际值。见 [Pipeline 配置](../../../paddleocr-server/.harness/context/pipeline-configuration.md#vlrecognition)。
 
 ### 4. 可调参数清单
 
@@ -110,7 +110,7 @@ for run in range(4):
 
 | 参数 | 初值或候选 | 何时调整 |
 | --- | --- | --- |
-| `VLRecognition.genai_config.max_concurrency` | 每 worker `64`，对照 `32`、`48` | 单独调整版面块供给。多 worker 先看有效合计在途数及生成 YAML。 |
+| `VLRecognition.genai_config.max_concurrency` | 每 worker `64`，对照 `32`、`48` | 单独调整版面块供给。多 worker 先看有效合计在途数，直接修改 `PaddleOCR-VL-1.8.yaml` 并重启 worker。 |
 | `use_queues` | `True` | 多页直传保留开启；逐页请求可单独对照 `False`，检查队列组批开销。 |
 | 顶层 `batch_size` | `64` | 多页请求的页面采样批量。首轮保留；整段 PDF 有内存峰值时对照较小档位，例如 `32`。 |
 | `SubModules.LayoutDetection.batch_size` | `24`，对照 `16`、`32` | 多页直传、版面检测成为瓶颈时测试。 |

@@ -30,8 +30,8 @@
 ## 事实优先级
 
 版本库中的 Compose、入口脚本和配置模板是本项目可静态核对的事实源；容器内
-PaddleOCR/PaddleX/vLLM 的实际行为还取决于镜像内容。PaddleX 和 CUDA vLLM 的默认
-镜像使用 `latest-*`，根 Ascend vLLM 使用版本标签。实机证据需关联当时的镜像 digest 和硬件。
+PaddleOCR/PaddleX/vLLM 的实际行为还取决于镜像内容。根 Compose 与模板的 PaddleX、CUDA
+vLLM 和 Ascend vLLM 默认均使用版本标签（如 `paddleocr3.8-*`、`v0.30.0rc2`）。实机证据仍需关联当时的镜像 digest 和硬件。
 
 遇到文档、配置和实机结果不一致时，先记录实际启动方式、镜像 ID/digest、
 PaddleOCR/PaddleX/vLLM 版本和目标平台，再判断是文档漂移、镜像变化还是配置

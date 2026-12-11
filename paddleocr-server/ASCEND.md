@@ -68,6 +68,7 @@ healthcheck 本身请求容器内 `/v1/models`。根 Ascend Compose 不发布 `8
 `ASCEND_PRIVILEGED=false` 运行，并显式挂载 NPU 和管理设备。
 普通副本模式使用 `PIPELINE_NPU_ID` 选择设备节点，worker 的 CANN 可见编号固定为 `3`。
 四卡共卡模式可以分别配置每个 worker 的设备节点和可见编号。Pipeline 在容器内使用 `npu:0`。
+单 Pipeline、普通副本和共卡 worker 均直接读取 `/opt/paddleocr-server/PaddleOCR-VL-1.8.yaml`（调整 `max_concurrency` 等参数后重启对应 Pipeline 容器即可生效）。
 
 ## 多 Pipeline 静态适配
 
@@ -81,7 +82,6 @@ Nginx 模板需要 Nginx >= 1.27.3；默认 `nginx:1.29.7-alpine`，直接由 Co
 
 ```dotenv
 COMPOSE_FILE=compose.ascend.yaml:compose.replicas.ascend.yaml
-PIPELINE_SUBGRAPH_CONCURRENCY=16
 ```
 
 ```bash

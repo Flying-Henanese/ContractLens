@@ -79,8 +79,7 @@ user direction.
 - `../.env.template`, `../.env.ascend.template`: supported deployment templates.
 - `docker/vlm-entrypoint.sh`: CUDA VLM startup validation and temporary config
   generation from `vllm_config.yaml`.
-- `docker/pipeline-replicas-entrypoint-ascend.sh`, `nginx/replicas.conf.template`:
-  Ascend worker startup and Nginx proxy template used by replica/colocated overlays.
+- `nginx/replicas.conf.template`: Nginx proxy template used by replica/colocated overlays.
 - `PaddleOCR-VL-1.8.yaml`: Pipeline configuration. Its Compose VLM URL must remain
   `http://paddleocr-vlm-server:8118/v1`.
 - `vllm_config.yaml`: CUDA vLLM template; `docker/vlm-entrypoint.sh` generates a
@@ -98,7 +97,6 @@ For an Ascend-related change, first validate the root topology:
 
 ```bash
 docker compose --env-file .env.ascend.template config --quiet
-bash -n paddleocr-server/docker/pipeline-replicas-entrypoint-ascend.sh
 git diff --check
 ```
 

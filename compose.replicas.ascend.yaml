@@ -17,10 +17,17 @@ x-pipeline: &pipeline
       condition: service_healthy
   environment:
     ASCEND_RT_VISIBLE_DEVICES: "3"
-    PIPELINE_SUBGRAPH_CONCURRENCY: ${PIPELINE_SUBGRAPH_CONCURRENCY:-16}
   command:
-    - bash
-    - /opt/paddleocr-server/docker/pipeline-replicas-entrypoint-ascend.sh
+    - paddlex
+    - --serve
+    - --pipeline
+    - /opt/paddleocr-server/PaddleOCR-VL-1.8.yaml
+    - --device
+    - npu:0
+    - --host
+    - 0.0.0.0
+    - --port
+    - "8080"
   volumes:
     - ./paddleocr-server:/opt/paddleocr-server:ro
     - ${PADDLEX_CACHE_DIR:-/home/mineru_dev/.paddlex}:/home/paddleocr/.paddlex

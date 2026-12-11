@@ -155,6 +155,7 @@ def test_cuda_colocated_reserves_the_same_four_gpus_for_workers_and_vllm(
     workers = {f"pipeline-{index}": device for index, device in enumerate(gpu_ids, start=1)}
     assert set(services) == set(workers) | {"api", "paddleocr-vl-api", "paddleocr-vlm-server"}
     assert services["api"]["environment"]["PDF_PARSER_ENDPOINT"] == "http://paddleocr-vl-api:8080"
+    assert services["api"]["environment"]["PDF_PARSER_VLM_MODEL"] == "PaddleOCR-VL-1.8-0.9B"
     proxy = services["paddleocr-vl-api"]
     assert proxy["image"].startswith("nginx:")
     assert "deploy" not in proxy
@@ -164,6 +165,7 @@ def test_cuda_colocated_reserves_the_same_four_gpus_for_workers_and_vllm(
 
     for name, gpu_id in workers.items():
         worker = services[name]
+        assert worker["image"].endswith(":paddleocr3.8-nvidia-gpu")
         assert not worker.get("ports")
         assert set(worker["depends_on"]) == {"paddleocr-vlm-server"}
         assert worker["environment"]["CUDA_VISIBLE_DEVICES"] == "0"
@@ -172,6 +174,8 @@ def test_cuda_colocated_reserves_the_same_four_gpus_for_workers_and_vllm(
         ]
 
     vlm = services["paddleocr-vlm-server"]
+    assert vlm["image"].endswith(":paddleocr3.8-nvidia-gpu-vllm0.19.0")
+    assert vlm["environment"]["VLM_MODEL"] == "PaddleOCR-VL-1.8-0.9B"
     assert vlm["environment"]["CUDA_VISIBLE_DEVICES"] == "0,1,2,3"
     assert vlm["environment"]["VLM_DATA_PARALLEL_SIZE"] == "4"
     assert vlm["environment"]["VLM_DATA_PARALLEL_BACKEND"] == "mp"
@@ -207,7 +211,15 @@ def test_ascend_environment_template_preserves_inference_defaults():
     cuda_env_template = (ROOT / ".env.template").read_text(encoding="utf-8")
 
     assert "COMPOSE_FILE=compose.cuda.yaml:compose.colocated.cuda.yaml" in cuda_env_template
+    assert "VLM_MODEL=PaddleOCR-VL-1.8-0.9B" in cuda_env_template
+    assert "PDF_PARSER_VLM_MODEL=PaddleOCR-VL-1.8-0.9B" in cuda_env_template
+    assert "API_IMAGE_TAG=paddleocr3.8-nvidia-gpu" in cuda_env_template
+    assert "VLM_IMAGE_TAG=paddleocr3.8-nvidia-gpu-vllm0.19.0" in cuda_env_template
     assert "COMPOSE_FILE=compose.ascend.yaml:" in env_template
+    assert "VLM_MODEL=PaddleOCR-VL-1.8-0.9B" in env_template
+    assert "PDF_PARSER_VLM_MODEL=PaddleOCR-VL-1.8-0.9B" in env_template
+    assert "ASCEND_API_IMAGE_TAG=paddleocr3.8-huawei-npu" in env_template
+    assert "PIPELINE_SUBGRAPH_CONCURRENCY" not in env_template
     assert "ASCEND_VLM_IMAGE_TAG" not in env_template
     assert "PIPELINE_NPU_ID=7" in env_template
     assert "VLM_NPU_IDS=4,5,6" in env_template
@@ -281,3 +293,6 @@ def test_imported_inference_module_defers_production_lifecycle_to_root():
     assert not (ROOT / "paddleocr-server" / "compose.ascend.yaml").exists()
     assert not (ROOT / "paddleocr-server" / "docker" / "vlm-entrypoint-ascend.sh").exists()
     assert not (ROOT / "paddleocr-server" / ".env.ascend.example").exists()
+    assert not (
+        ROOT / "paddleocr-server" / "docker" / "pipeline-replicas-entrypoint-ascend.sh"
+    ).exists()

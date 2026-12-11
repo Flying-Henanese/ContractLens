@@ -5,6 +5,19 @@ from pathlib import Path
 
 import pytest
 
+EXPECTED_ASCEND_PIPELINE_COMMAND = [
+    "paddlex",
+    "--serve",
+    "--pipeline",
+    "/opt/paddleocr-server/PaddleOCR-VL-1.8.yaml",
+    "--device",
+    "npu:0",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+]
+
 
 @pytest.mark.parametrize("workers", [0, 2, 4])
 def test_resolved_ascend_split_topology(compose_config, workers):
@@ -29,17 +42,20 @@ def test_resolved_ascend_split_topology(compose_config, workers):
     worker_names = {f"pipeline-{index}" for index in range(1, workers + 1)}
     assert set(services) == worker_names | {"api", "paddleocr-vl-api", "paddleocr-vlm-server"}
     assert services["api"]["environment"]["PDF_PARSER_ENDPOINT"] == "http://paddleocr-vl-api:8080"
+    assert services["api"]["environment"]["PDF_PARSER_VLM_MODEL"] == "PaddleOCR-VL-1.8-0.9B"
 
     vlm = services["paddleocr-vlm-server"]
     assert vlm["environment"]["ASCEND_RT_VISIBLE_DEVICES"] == "1,2"
     argv = vlm["entrypoint"] + vlm["command"]
     assert argv[:3] == ["vllm", "serve", "/models/PaddleOCR-VL"]
+    assert argv[argv.index("--served-model-name") + 1] == "PaddleOCR-VL-1.8-0.9B"
     assert argv[argv.index("--data-parallel-size") + 1] == "2"
     assert argv[argv.index("--data-parallel-backend") + 1] == "ray"
     assert argv[argv.index("--gpu-memory-utilization") + 1] == "0.42"
 
     pipeline = services["paddleocr-vl-api"]
     if not workers:
+        assert pipeline["image"].endswith(":paddleocr3.8-huawei-npu")
         assert pipeline["environment"]["ASCEND_RT_VISIBLE_DEVICES"] == "7"
         assert set(pipeline["depends_on"]) == {"paddleocr-vlm-server"}
         assert pipeline["ports"][0]["published"] == "8880"
@@ -60,7 +76,9 @@ def test_resolved_ascend_split_topology(compose_config, workers):
     assert "proxy_read_timeout 1200s;" in nginx_config
     for name in worker_names:
         worker = services[name]
-        assert "paddleocr-vl:" in worker["image"]
+        assert worker["image"].endswith(":paddleocr3.8-huawei-npu")
+        assert worker["command"] == EXPECTED_ASCEND_PIPELINE_COMMAND
+        assert "PIPELINE_SUBGRAPH_CONCURRENCY" not in worker["environment"]
         assert "CUDA_VISIBLE_DEVICES" not in worker["environment"]
         assert not worker.get("ports")
         assert worker["environment"]["ASCEND_RT_VISIBLE_DEVICES"] == "3"
@@ -117,10 +135,14 @@ def test_resolved_ascend_colocated(
     assert "server pipeline-3:8080" in proxy["environment"]["PIPELINE_EXTRA_UPSTREAMS"]
     assert "server pipeline-4:8080" in proxy["environment"]["PIPELINE_EXTRA_UPSTREAMS"]
     assert services["api"]["environment"]["PDF_PARSER_ENDPOINT"] == "http://paddleocr-vl-api:8080"
+    assert services["api"]["environment"]["PDF_PARSER_VLM_MODEL"] == "PaddleOCR-VL-1.8-0.9B"
     for index, (physical_id, visible_id) in enumerate(
         zip(device_ids, worker_rt_ids, strict=True), start=1
     ):
         worker = services[f"pipeline-{index}"]
+        assert worker["image"].endswith(":paddleocr3.8-huawei-npu")
+        assert worker["command"] == EXPECTED_ASCEND_PIPELINE_COMMAND
+        assert "PIPELINE_SUBGRAPH_CONCURRENCY" not in worker["environment"]
         assert worker["environment"]["ASCEND_RT_VISIBLE_DEVICES"] == visible_id
         assert set(worker["depends_on"]) == {"paddleocr-vlm-server"}
         assert not worker.get("ports")
@@ -136,6 +158,7 @@ def test_resolved_ascend_colocated(
     argv = vlm["entrypoint"] + vlm["command"]
     assert argv[:3] == ["vllm", "serve", "/models/PaddleOCR-VL"]
     for option, expected in {
+        "--served-model-name": "PaddleOCR-VL-1.8-0.9B",
         "--tensor-parallel-size": "1",
         "--data-parallel-size": "4",
         "--data-parallel-backend": "mp",
