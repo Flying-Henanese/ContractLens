@@ -103,7 +103,7 @@ services:
       - /usr/local/Ascend/driver:/usr/local/Ascend/driver
       - /usr/local/bin/npu-smi:/usr/local/bin/npu-smi
       - /usr/local/dcmi:/usr/local/dcmi
-      - /data1/models/PaddlePaddle/PaddleOCR-VL:/models/PaddleOCR-VL:ro
+      - /data1/models/PaddlePaddle/PaddleOCR-VL-1.8:/models/PaddleOCR-VL:ro
     shm_size: 64gb
     restart: unless-stopped
     healthcheck:
